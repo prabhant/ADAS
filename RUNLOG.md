@@ -1111,3 +1111,8 @@ Inspect with: bash experiments/slurm/status.sh
   extract -> code -> verify, incl. its upper-bound gen 9) only post-process worker
   output. Unlike ARC, where gpt-oss-120b's hand-coded DSL answered 7/60 tasks alone.
   Reports: experiments/results/_worker_free/<cell>/worker_free_report.json.
+- 23:45: GPU jobs still PENDING (Priority), gpu_h100 81/88. Shortening the
+  controls' 4 h limit is denied for users (scontrol update), so 29041149 [0,2]
+  (format-CoT DROP, native CoT 128 x 5; minutes of compute each) was cancelled
+  before starting and resubmitted with --time=01:30:00 to backfill: 29045835
+  [0,2] (batch15.tsv controls_r). Code unchanged since 37a4e0d.
