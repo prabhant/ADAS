@@ -133,6 +133,10 @@ class Stub:
         self.worker_calls = 0
         # Set to emulate a worker served with a reasoning parser.
         self.worker_reasoning = None
+        # The response_format type of every designer call; and whether reflexion
+        # turns answer with a stock-ADAS `reflection` field.
+        self.meta_formats = []
+        self.reflect = False
 
     def meta(self, messages, user=None):
         with self.lock:
@@ -164,6 +168,8 @@ class Stub:
         body = {"thought": f"stub thought {chain}", "name": f"Stub Design {chain}", "code": code}
         if debugging:
             body["debug_thought"] = "stub debug"
+        elif self.reflect and len(messages) > 2:
+            body = {"reflection": "stub reflection", **body}
         return body, STUB_REASONING
 
     @staticmethod
@@ -223,6 +229,8 @@ def serve(stub: Stub):
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             if request["model"] == "stub-meta":
+                with stub.lock:
+                    stub.meta_formats.append((request.get("response_format") or {}).get("type"))
                 body, reasoning = stub.meta(request["messages"], request.get("user"))
             else:
                 with stub.lock:
@@ -663,6 +671,81 @@ def main() -> int:
           f"cot_baseline.json has the ground-truth accuracy, the domain and questions x passes "
           f"(got {baseline.get('accuracy')}, {baseline.get('domain')})")
     server.shutdown()
+
+    print("\n=== Q: seed_test: seeds on validation then test, no designer ===")
+    stub = Stub()
+    server = serve(stub)
+    url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+    q_dir, q_id = os.path.join(workdir, "Q"), "e2eQ"
+    check(run_search(url, q_dir, q_id, target=0, extra=["--seed_cache_dir", os.path.join(workdir, "Q_seeds")]) == 0,
+          "zero-generation run exit 0")
+    q_eval = load(os.path.join(q_dir, f"{q_id}_run_archive_evaluate.json"))
+    check(len(q_eval) == N_SEEDS and all(e.get("generation") == "initial" for e in q_eval)
+          and all(e.get("valid_per_question") == expected_valid and e.get("test_per_question") == expected_test
+                  for e in q_eval),
+          f"all {N_SEEDS} seeds scored on validation and test, exactly")
+    check(stub.meta_calls == 0, "and no designer call")
+    server.shutdown()
+
+    print("\n=== R: test_archive: seeds, controls and another cell's selection, test only ===")
+    sys.path.insert(0, ROOT)
+    from experiments.local.run_cell import prepare_test_archive  # noqa: E402
+    src = os.path.join(workdir, "e2eSrc")
+    os.makedirs(src)
+    with open(os.path.join(src, "e2eSrc_run_archive.json"), "w") as handle:
+        json.dump(load(os.path.join(a_dir, f"{a_id}_run_archive.json")), handle)
+    r_cfg = {"id": "e2eR", "domain": DOMAIN, "condition": "test_archive",
+             "test_agents": {"seeds": ["Chain-of-Thought"], "best_of": "e2eSrc",
+                             "agents": [{"name": "Control", "code": GOOD_CODE}]}}
+    prepare_test_archive(r_cfg, workdir)
+    r_dir = os.path.join(workdir, "e2eR")
+    r_archive = load(os.path.join(r_dir, "e2eR_run_archive.json"))
+    check([e["name"] for e in r_archive][1:] == ["Chain-of-Thought", "Control"]
+          and isinstance(r_archive[0].get("generation"), int) and r_archive[0].get("source_cell") == "e2eSrc",
+          f"archive: the source cell's validation-best design, the seed, the control "
+          f"(got {[e['name'] for e in r_archive]})")
+    stub = Stub()
+    server = serve(stub)
+    url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+    check(run_search(url, r_dir, "e2eR", target=0, extra=["--evaluate_only"]) == 0, "evaluate-only exit 0")
+    r_eval = load(os.path.join(r_dir, "e2eR_run_archive_evaluate.json"))
+    check(len(r_eval) == 3 and all(e.get("test_per_question") == expected_test for e in r_eval),
+          "all three tested on the test split, exactly")
+    check(stub.meta_calls == 0, "and no designer call")
+    server.shutdown()
+
+    if DOMAIN == "mgsm":
+        print("\n=== P: stock designer format: json_object, reflection carried, blind prompt ===")
+        stub = Stub()
+        stub.reflect = True
+        server = serve(stub)
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        p_dir, p_id = os.path.join(workdir, "P"), "e2eP"
+        check(run_search(url, p_dir, p_id, target=1,
+                         extra=["--search_only", *shared_args, "--blind_meta", "--stock_meta_format"]) == 0,
+              "stock-format search exit 0")
+        check(stub.meta_formats and set(stub.meta_formats) == {"json_object"},
+              f"every designer call is json_object, never a schema (got {sorted(set(map(str, stub.meta_formats)))})")
+        check(any("stub reflection" in p for p in stub.meta_prompts),
+              "the designer's reflection is carried into its next turn, as in stock ADAS")
+        generated = [e for e in load(os.path.join(p_dir, f"{p_id}_run_archive.json"))
+                     if isinstance(e.get("generation"), int)]
+        check(len(generated) == 1 and "reflection" not in generated[0] and "debug_thought" not in generated[0],
+              "and stripped from the archive")
+        check(not any("The model that will execute your design" in p or "earn its extra calls" in p
+                      for p in stub.meta_prompts), "the blind prompt names no worker and carries no nudge")
+        server.shutdown()
+        stub = Stub()
+        server = serve(stub)
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        check(run_search(url, os.path.join(workdir, "P2"), "e2eP2", target=1,
+                         extra=["--search_only", *shared_args]) == 0, "default search exit 0")
+        check(stub.meta_formats and set(stub.meta_formats) == {"json_schema"},
+              f"by default every designer call carries the strict schema "
+              f"(got {sorted(set(map(str, stub.meta_formats)))})")
+        check(any("The model that will execute your design" in p for p in stub.meta_prompts),
+              "and the informed prompt names the worker")
+        server.shutdown()
 
     print(f"\n{'PASSED' if not check.failed else f'{check.failed} CHECK(S) FAILED'}  (artifacts in {workdir})")
     return 1 if check.failed else 0

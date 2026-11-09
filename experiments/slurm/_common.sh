@@ -178,6 +178,7 @@ emit("SHUFFLE_SEED", merged.get("shuffle_seed", 0))
 emit("META_TEMPERATURE", merged.get("meta_temperature", 0.8))
 emit("WORKER_TEMPERATURE", merged.get("worker_temperature", 0.5))
 emit("INFORMED_META", merged.get("informed_meta", True))
+emit("STOCK_META_FORMAT", merged.get("stock_meta_format", False))
 emit("COST_LAMBDA", merged.get("cost_lambda", 0.0))
 emit("REQUIRE_SEED_CACHE", merged.get("require_seed_cache", False))
 emit("WORKER_REASONING_EFFORT", cell.get("worker_reasoning_effort", ""))
@@ -260,6 +261,7 @@ search_args() {    local out_dir="$RESULTS_ROOT/$CELL_ID"
     # leaving it unused.
     [[ -n "${META_MODEL:-}" ]] && args+=(--model "$META_MODEL")
     [[ "${INFORMED_META:-1}" == "1" ]] && args+=(--informed_meta) || args+=(--blind_meta)
+    [[ "${STOCK_META_FORMAT:-0}" == "1" ]] && args+=(--stock_meta_format)
     [[ -n "${WORKER_REASONING_EFFORT:-}" ]] && args+=(--worker_reasoning_effort "$WORKER_REASONING_EFFORT")
     [[ -n "${META_REASONING_EFFORT:-}" ]] && args+=(--meta_reasoning_effort "$META_REASONING_EFFORT")
 
@@ -286,6 +288,10 @@ search_args() {    local out_dir="$RESULTS_ROOT/$CELL_ID"
         bare_model)           args+=(--baseline bare) ;;
         solo_cot)             args+=(--baseline cot) ;;
         seed_eval)            args+=(--seeds_only) ;;
+        # Seeds on validation then test, no search: the cell has n_generation 0.
+        seed_test)            ;;
+        # A fixed archive (prepare_test_archive) evaluated on the test split only.
+        test_archive)         args+=(--evaluate_only) ;;
         random_recombination) args+=(--search_mode random) ;;
         no_reflection)        args+=(--no_reflection) ;;
         empty_archive)        args+=(--init_archive empty) ;;
@@ -369,6 +375,22 @@ PY
 run_search() {
     mapfile -t args < <(search_args)
     ( cd "$REPO_ROOT/_${DOMAIN}" && python search.py "${args[@]}" )
+}
+
+# Write the archive a test_archive cell evaluates (its test_agents: seeds by name,
+# controls written out in cells.yaml, the validation-best design of another cell).
+# Same builder as the Copilot arm, so a control's code is identical in both arms.
+prepare_test_archive() {
+    python - "$CELL_ID" "$DOMAIN" "$RESULTS_ROOT" <<'PY'
+import os, sys
+import yaml
+from experiments.local.run_cell import prepare_test_archive
+cell_id, domain, results_root = sys.argv[1:4]
+with open(os.path.join(os.environ["REPO_ROOT"], "experiments", "config", "cells.yaml")) as handle:
+    cell = next(c for c in yaml.safe_load(handle)["cells"] if c["id"] == cell_id)
+path = prepare_test_archive(dict(cell, domain=domain), results_root)
+print(f"test archive: {path}")
+PY
 }
 
 # A resumed job rewrites the per-run logs from scratch, so keep the earlier part

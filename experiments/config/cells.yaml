@@ -159,6 +159,14 @@ stage_defaults:
     worker_max_tokens: 32768
     request_timeout: 3600
     sandbox_timeout: 21600
+  # Reviewer controls (batch 15): no search, worker only. Cells set their own domain,
+  # condition and worker settings; 128 / 800 keeps the panels' test questions.
+  "controls":
+    n_generation: 0
+    valid_size: 128
+    test_size: 800
+    n_repreat: 1
+    domain: mgsm
 
 common:
   shuffle_seed: 0
@@ -372,6 +380,70 @@ cells:
   - {id: pdr_qwen3.5-27b_a,     stage: "panel_drop", meta: qwen3.5-27b,     worker: mistral-7b, seed: a}
   - {id: pdr_gpt-oss-120b_a,    stage: "panel_drop", meta: gpt-oss-120b,    worker: mistral-7b, seed: a}
   - {id: pdr_qwen3.5-35b-a3b_a, stage: "panel_drop", meta: qwen3.5-35b-a3b, worker: mistral-7b, seed: a}
+
+  # -------------------------------------------------------------------------
+  # Reviewer controls (batch 15), stage "controls", indices 0-2 (stage05_baselines.slurm).
+  # 0 (Check A): is the DROP panel's gain answer format? The CoT seed, CoT with the
+  #   one-line answer-format instruction of the Copilot arm (byte-identical code),
+  #   and Qwen3.5-27B's validation-selected design, re-run side by side on the 800
+  #   test questions so the comparison is paired within one cell.
+  # 1-2 (Check B): Qwen3-30B-A3B reasoning natively on MGSM (as the batch-12 ARC
+  #   re-screen): the 7 seeds on validation and test, and CoT at 128 x 5, against
+  #   the JSON-forced 78.8% CoT baseline and LLM Debate's 90-91% on test.
+  # -------------------------------------------------------------------------
+  - id: ctl_formatcot_drop_mistral-7b
+    stage: "controls"
+    domain: drop
+    condition: test_archive
+    meta: null
+    worker: mistral-7b
+    seed: a
+    test_agents:
+      seeds: [Chain-of-Thought]
+      best_of: pdr_qwen3.5-27b_a
+      agents:
+        - name: Chain-of-Thought, minimal answer format
+          thought: The CoT seed with one change, the answer format both Phase 2 searches converged on.
+          code: |
+            def forward(self, taskInfo):
+                cot_instruction = ("Please think step by step and then solve the task. Give the final answer "
+                                   "in the minimal form the question expects: numbers as bare digits with no "
+                                   "commas or units, spans copied verbatim from the passage, nothing else.")
+                cot_agent = LLMAgentBase(['thinking', 'answer'], 'Chain-of-Thought Agent')
+                thinking, answer = cot_agent([taskInfo], cot_instruction)
+                return answer
+  - id: ctl_native_seeds_qwen3-30b-a3b
+    stage: "controls"
+    condition: seed_test
+    meta: null
+    worker: qwen3-30b-a3b
+    seed: a
+    worker_native_reasoning: true
+    worker_max_tokens: 32768
+    request_timeout: 3600
+    sandbox_timeout: 21600
+  - id: ctl_native_cot_qwen3-30b-a3b
+    stage: "controls"
+    condition: solo_cot
+    meta: null
+    worker: qwen3-30b-a3b
+    seed: a
+    n_repreat: 5
+    test_size: 0
+    worker_native_reasoning: true
+    worker_max_tokens: 32768
+    request_timeout: 3600
+    sandbox_timeout: 21600
+
+  # -------------------------------------------------------------------------
+  # Check C (batch 15): panel_mgsm index 8. pmg_qwen3.5-35b-a3b_a with both
+  # fidelity deviations of the 2026-10-20 audit undone: a blind designer (no
+  # worker name, CoT accuracy or "earn its extra calls" text: stock ADAS) that
+  # replies in json_object mode, so the reflexion/debug turns may carry
+  # `reflection` and `debug_thought` as the stock prompts ask.
+  # -------------------------------------------------------------------------
+  - {id: pmg_qwen3.5-35b-a3b_stock, stage: "panel_mgsm", meta: qwen3.5-35b-a3b, worker: qwen3-30b-a3b, seed: a,
+     informed_meta: false, stock_meta_format: true}
 
 # ---------------------------------------------------------------------------
 # Stage X -- cross-evaluation. Best validation agent from each source cell is

@@ -56,6 +56,8 @@ _ENTRY_MODULE = __name__ if __name__ != "__main__" else os.path.splitext(os.path
 # writes them. They are distinct vLLM servers on distinct ports.
 WORKER_CLIENT = None
 META_CLIENT = None
+# Designer reply schema; None (--stock_meta_format) means json_object, as stock ADAS.
+META_SCHEMA = AGENT_DESIGN_SCHEMA
 
 
 def configure_clients(worker=None, meta=None):
@@ -108,7 +110,7 @@ def get_json_response_from_gpt_reflect(
     """Meta-role call."""
     if META_CLIENT is None:
         raise RuntimeError("meta client is not configured")
-    return META_CLIENT.chat_json(msg_list, temperature=temperature, schema=AGENT_DESIGN_SCHEMA)
+    return META_CLIENT.chat_json(msg_list, temperature=temperature, schema=META_SCHEMA)
 
 
 class LLMAgentBase():
@@ -972,6 +974,10 @@ def build_parser():
     parser.add_argument('--blind_meta', dest='informed_meta', action='store_false')
     parser.add_argument('--worker_cot_accuracy', type=float, default=None,
                         help="Measured solo-CoT accuracy of the worker, shown to an informed meta agent.")
+    parser.add_argument('--stock_meta_format', action='store_true', default=False,
+                        help="Designer replies in json_object mode, as in stock ADAS, so its reflexion "
+                             "and debug turns may carry 'reflection' and 'debug_thought' as the prompts "
+                             "ask. Default: the strict {thought, name, code} schema, which rejects them.")
 
     # --- sandbox ---
     parser.add_argument('--no_sandbox', action='store_true', default=False)
@@ -1014,6 +1020,9 @@ if __name__ == "__main__":
         args.target_generations = args.n_generation
     if args.seeds_only:
         args.search_only = True
+    if args.stock_meta_format:
+        META_SCHEMA = None
+        print("designer replies: json_object, as stock ADAS (reflection/debug_thought allowed)")
 
     clients = build_role_clients(args)
     configure_clients(worker=clients.worker, meta=clients.meta)

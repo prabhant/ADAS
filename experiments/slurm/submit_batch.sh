@@ -20,7 +20,8 @@ if [[ -s "$BATCH" && "${FORCE:-0}" != "1" ]]; then
 fi
 
 [[ -z "$(git status --porcelain -- _mgsm _mmlu _drop _arc experiments/adas_ext experiments/analysis \
-          experiments/serving experiments/slurm experiments/config experiments/env experiments/tests)" ]] \
+          experiments/serving experiments/slurm experiments/config experiments/env experiments/tests \
+          experiments/local)" ]] \
     || { echo "commit code changes first: results must map to a commit" >&2; exit 1; }
 COMMIT="$(git rev-parse --short HEAD)"
 
@@ -158,6 +159,62 @@ sys.exit(0 if len(d) == 7 else 1)" \
                                 experiments/slurm/stage2_main.slurm panel_drop
         submit designers_2gpu   "$after" --array=1-2 --gpus=3 --cpus-per-task=48 \
                                 experiments/slurm/stage2_main.slurm panel_drop
+        ;;
+    batch15)
+        # Reviewer controls (see RUNLOG 2026-11-09). All wait for the e2e test of the
+        # merge fix and the new conditions.
+        #   A: CoT, format-CoT and Qwen3.5-27B's selected DROP design re-run side by side
+        #      on Mistral-7B's 800 DROP test questions (controls:0), and the worker-free
+        #      check of every DROP panel design (CPU).
+        #   B: Qwen3-30B-A3B reasoning natively on MGSM: the 7 seeds on validation and
+        #      test (controls:1, hours of long replies) and CoT at 128 x 5 (controls:2).
+        #   C: pmg_qwen3.5-35b-a3b_a again with a blind, stock-format designer (panel_mgsm:8).
+        python3 -c "
+import json, os, sys
+d = json.load(open('experiments/results/_seed_cache/Qwen_Qwen3-30B-A3B__mgsm__valid128__shuffle0__rep1__None.json'))
+cells = ['pdr_gpt-oss-120b_a', 'pdr_qwen3.5-27b_a', 'pdr_qwen3.5-35b-a3b_a']
+ok = len(d) == 7 and all(os.path.exists(f'experiments/results/{c}/{c}_run_archive_evaluate.json') for c in cells)
+sys.exit(0 if ok else 1)" \
+            || { echo "MGSM seed archive or a DROP panel evaluation is missing" >&2; rm -f "$BATCH"; exit 1; }
+        submit e2e_cpu          experiments/slurm/sanity/07_e2e_cpu.slurm
+        after="--dependency=afterok:$(awk -F'\t' '$1 == "e2e_cpu" {print $2}' "$BATCH")"
+        submit controls         "$after" --array=0,2 experiments/slurm/stage05_baselines.slurm controls
+        submit native_seeds     "$after" --array=1 --time=24:00:00 \
+                                experiments/slurm/stage05_baselines.slurm controls
+        submit worker_free      "$after" experiments/slurm/worker_free.slurm drop \
+                                pdr_gpt-oss-120b_a pdr_qwen3.5-27b_a pdr_qwen3.5-35b-a3b_a
+        submit stock_designer   "$after" --array=8 --gpus=3 --cpus-per-task=48 \
+                                experiments/slurm/stage2_main.slurm panel_mgsm
+        ;;
+    batch15)
+        # Reviewer controls, each against a finished panel (findings.md, "Reviewer controls").
+        #   A1 controls:0  format-CoT vs CoT vs the selected design, Mistral-7B, DROP test (1 GPU)
+        #   A2 worker_free the DROP panel's designs re-run with an empty stub worker (genoa)
+        #   B  controls:1-2 Qwen3-30B-A3B reasoning natively on MGSM: seeds, CoT 128 x 5 (1 GPU)
+        #   C  panel_mgsm:8 blind designer, stock reply format (3 GPU, like its twin index 7)
+        python3 -c "
+import json, sys
+need = {
+    'experiments/results/_seed_cache/Qwen_Qwen3-30B-A3B__mgsm__valid128__shuffle0__rep1__None.json': 7,
+}
+for path, n in need.items():
+    if len(json.load(open(path))) != n:
+        sys.exit(f'{path} incomplete')
+for cell in ('pdr_qwen3.5-27b_a', 'pdr_gpt-oss-120b_a', 'pdr_qwen3.5-35b-a3b_a'):
+    ev = json.load(open(f'experiments/results/{cell}/{cell}_run_archive_evaluate.json'))
+    if len(ev) != 37 or any('test_per_question' not in e for e in ev):
+        sys.exit(f'{cell} test evaluation incomplete')" \
+            || { echo "batch15 inputs missing: MGSM seed archive or a finished DROP panel cell" >&2; rm -f "$BATCH"; exit 1; }
+        submit e2e_cpu          experiments/slurm/sanity/07_e2e_cpu.slurm
+        after="--dependency=afterok:$(awk -F'\t' '$1 == "e2e_cpu" {print $2}' "$BATCH")"
+        submit worker_free      "$after" experiments/slurm/worker_free.slurm drop \
+                                pdr_gpt-oss-120b_a pdr_qwen3.5-27b_a pdr_qwen3.5-35b-a3b_a
+        submit formatcot_drop   "$after" --array=0 experiments/slurm/stage05_baselines.slurm controls
+        # Full-length native reasoning over 7 seeds x 928 questions: hours, not minutes.
+        submit native_mgsm      "$after" --array=1-2 --time=24:00:00 \
+                                experiments/slurm/stage05_baselines.slurm controls
+        submit stock_designer   "$after" --array=8 --gpus=3 --cpus-per-task=48 \
+                                experiments/slurm/stage2_main.slurm panel_mgsm
         ;;
     batch5)
         # The designer panel. Refuses to start without what every cell needs.

@@ -1026,3 +1026,58 @@ tables in findings_copilot.md.
   max_retry_wait 3000 s (lid-close outages, no failed calls), run_cell
   --max_calls_per_minute; stop a cell with SIGINT, not SIGTERM. Spend 8,724 credits total.
   Nothing committed. NEXT (optional): more designers from the reserve, the hybrid arm.
+
+### 2026-11-09 - merge 33a9443 left conflict markers; fixed. batch15 prepared (reviewer controls)
+
+- BUG FIXED: the merge of the Copilot and Snellius branches (33a9443) committed
+  conflict markers in 6 files. instrumentation.py and model_router.py are imported
+  by every search, so any job at 33a9443 would have died in the import preflight
+  (SyntaxError); _drop/search.py and search_e2e.py too. Resolved keeping both
+  sides: add_usage takes credits (Copilot) and reasoning_chars (native reasoning);
+  e2e keeps all sections, guarded by what each domain implements: L lean protocol
+  (not ARC: no --test_top_k), M batch rounds (DROP), N native worker (not GPQA),
+  O CoT baseline. The Copilot RUNLOG bullets moved to their own section above.
+- batch15 answers a mock TMLR review. Three controls, all at one commit:
+  - A (DROP, Mistral-7B; controls:0 + CPU): is the DROP panel's gain answer
+    format? CoT, format-CoT (the Copilot arm's control, byte-identical code) and
+    Qwen3.5-27B's selected design (gen 28, val 53.2, panel test 46.1) re-run in one
+    cell on the 800 test questions, so they compare paired. Plus the worker-free
+    check (new experiments/analysis/worker_free_check.py): every pdr_* design re-run
+    through the production test path against a stub worker that answers every field
+    with "" -- what still scores, the design's own code answered. Smoke on
+    pdr_gpt-oss-120b_a (6 questions): 37/37 ran, seeds 0, as they must be.
+  - B (MGSM, Qwen3-30B-A3B): does reasoning natively close the JSON-forced worker's
+    CoT 78.8% -> Debate 90-91% gap, as on ARC (batch 12)? The 7 seeds on 128
+    validation + 800 test questions (controls:1, new condition seed_test: no search,
+    n_generation 0) and CoT at 128 x 5 (controls:2), served with the qwen3
+    reasoning parser, 32k output, as arc_screen_r. JSON-mode seeds need 24 calls
+    and 18k tokens per question, so 24 h for controls:1.
+  - C (MGSM): pmg_qwen3.5-35b-a3b_a (informed: best MGSM selection, 90.2%, +0.1 vs
+    Debate) re-run with both deviations of the 2026-10-20 fidelity audit undone:
+    blind designer (no worker name, accuracy or "earn its extra calls") and
+    designer replies in json_object mode as stock ADAS (new --stock_meta_format,
+    MGSM only), so reflexion/debug turns can carry `reflection`/`debug_thought`.
+    Same worker (JSON-forced), seed archive, 30 gens / 90 attempts, 128/800.
+    Informed run: 11.8 h on 3 GPUs.
+- New: conditions seed_test and test_archive (prepare_test_archive from
+  experiments/local/run_cell.py, so a control's archive is built identically in
+  both arms); stage "controls"; experiments/analysis/controls_report.py (tables;
+  reproduces the published Qwen3.5-35B-A3B MGSM row and answer-first split);
+  e2e sections Q (seed_test), R (test_archive) and P (stock format: json_object
+  only, reflection carried in the conversation and stripped from the archive,
+  blind prompt; default runs keep the strict schema). submit_batch.sh's commit
+  check now covers experiments/local.
+- Dry run (session dryrun_batch15.sh, throwaway results root): existing stage
+  indices unchanged (0.5:9/11, panel_mgsm:0/7, panel_drop:2, panel_arc:2); the
+  four new selectors resolve and parse with each domain's build_parser; native
+  cells use the qwen3 worker parser and a new __native seed cache; the stock cell
+  gets --blind_meta --stock_meta_format, the shared MGSM seed archive and meta TP
+  2; the Check A archive is gen 28 + CoT + format-CoT.
+- What to compare against: A: CoT 40.0 / CoT-SC 43.4 / Debate 40.5 pooled over
+  the 3 DROP cells, selected design 46.1. B: JSON CoT 78.8% (128 x 5), JSON seeds
+  pooled over the 8 MGSM cells on test (Debate 90.6%, SC 87.0%). C: informed row
+  30 (31), val 87.5% (g10, 3-way tie), test 90.2%, +0.1 [-1.4, +1.6] vs Debate.
+- Working-tree e2e 29040125 PASSED (mgsm, drop, arc; new sections P, Q, R; 30
+  min). A second e2e, 29040231 (submitted from a terminal at 20:27, after
+  07_e2e_cpu.slurm gained a gpqa run and a 1.5 h limit), PASSED all four domains
+  in 40 min; that change is committed with batch15, so the gate now covers GPQA.

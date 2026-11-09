@@ -4,7 +4,7 @@
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --cpus-per-task=16
-#SBATCH --time=00:45:00
+#SBATCH --time=01:30:00
 #SBATCH --output=experiments/results/_slurm/sanity_07_e2e_%j.out
 #SBATCH --error=experiments/results/_slurm/sanity_07_e2e_%j.err
 
@@ -20,3 +20,4 @@ activate_env
 python "$REPO_ROOT/experiments/tests/search_e2e.py" mgsm
 python "$REPO_ROOT/experiments/tests/search_e2e.py" drop
 python "$REPO_ROOT/experiments/tests/search_e2e.py" arc
+python "$REPO_ROOT/experiments/tests/search_e2e.py" gpqa

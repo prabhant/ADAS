@@ -29,6 +29,7 @@
 #
 #   sbatch --array=0-7 experiments/slurm/stage05_baselines.slurm
 #   sbatch --array=0-14 experiments/slurm/stage05_baselines.slurm 0.5s
+#   sbatch --array=0-2 experiments/slurm/stage05_baselines.slurm controls
 
 set -euo pipefail
 
@@ -41,10 +42,17 @@ activate_env
 STAGE="${1:-0.5}"
 load_cell "stage_index=${STAGE}:${SLURM_ARRAY_TASK_ID}"
 
-if [[ -z "${CELL_CONDITION:-}" || ( "$CELL_CONDITION" != "bare_model" && "$CELL_CONDITION" != "solo_cot" && "$CELL_CONDITION" != "seed_eval" ) ]]; then
-    echo "cell $CELL_ID has condition '${CELL_CONDITION:-none}', expected bare_model, solo_cot or seed_eval" >&2
-    exit 1
-fi
+case "${CELL_CONDITION:-}" in
+    bare_model|solo_cot|seed_eval|test_archive) ;;
+    seed_test)
+        # Seeds on validation and test with no designer: a search must not start.
+        [[ "${N_GENERATION:-}" == "0" ]] \
+            || { echo "seed_test cell $CELL_ID needs n_generation 0 (has ${N_GENERATION:-unset})" >&2; exit 1; } ;;
+    *)
+        echo "cell $CELL_ID has condition '${CELL_CONDITION:-none}', expected bare_model, solo_cot," \
+             "seed_eval, seed_test or test_archive" >&2
+        exit 1 ;;
+esac
 
 # Nothing here reads a baseline, and requiring one would deadlock: this is the
 # stage that produces them.
@@ -55,6 +63,8 @@ export ALLOW_MISSING_BASELINE=1
 # stays uniform.
 META_MODEL="" source "$REPO_ROOT/experiments/serving/launch_vllm.sh"
 export ADAS_META_BASE_URL="$ADAS_WORKER_BASE_URL"
+
+[[ "$CELL_CONDITION" == "test_archive" ]] && prepare_test_archive
 
 run_search
 
