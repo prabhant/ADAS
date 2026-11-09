@@ -1086,3 +1086,15 @@ tables in findings_copilot.md.
   equivalent `batch15)` block in submit_batch.sh). Bash runs the first match, so the
   second block was dead code: removed, keeping its stricter input check (all 37
   test records of every DROP cell). batch15.tsv guards against a second submission.
+
+### 2026-11-09 21:10 - batch15 submitted at commit 37a4e0d
+
+```
+e2e_cpu	29041139
+controls	29041149
+native_seeds	29041160
+worker_free	29041161
+stock_designer	29041162
+```
+
+Inspect with: bash experiments/slurm/status.sh
