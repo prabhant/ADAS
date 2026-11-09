@@ -1098,3 +1098,16 @@ stock_designer	29041162
 ```
 
 Inspect with: bash experiments/slurm/status.sh
+
+### 2026-11-09 - batch15: e2e gate passed; worker-free check done (Check A2)
+
+- 29041139 e2e at 37a4e0d PASSED (mgsm, drop, arc, gpqa; 40 min). GPU jobs
+  released; at 21:52 all PENDING (Priority), gpu_h100 81/88 nodes allocated.
+- 29041161 worker_free COMPLETED (genoa, 39 min, 0 failed runs). Every design of
+  the three DROP panel cells re-run on the 800 test questions with a stub worker
+  that answers every field with "": 0 of 90 designs score anything, and 0 of 21
+  seed runs (as they must). 683k stub calls. So on DROP every point the searched
+  designs earn comes through Mistral-7B; the code-executing designs (gpt-oss-120b's
+  extract -> code -> verify, incl. its upper-bound gen 9) only post-process worker
+  output. Unlike ARC, where gpt-oss-120b's hand-coded DSL answered 7/60 tasks alone.
+  Reports: experiments/results/_worker_free/<cell>/worker_free_report.json.
