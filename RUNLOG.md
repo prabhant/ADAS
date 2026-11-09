@@ -1081,3 +1081,8 @@ tables in findings_copilot.md.
   min). A second e2e, 29040231 (submitted from a terminal at 20:27, after
   07_e2e_cpu.slurm gained a gpqa run and a 1.5 h limit), PASSED all four domains
   in 40 min; that change is committed with batch15, so the gate now covers GPQA.
+- 6a63a42 also swept in edits made outside this session at 20:26-20:27 (the
+  07_e2e_cpu.slurm gpqa run and 1.5 h limit, worker_free.slurm 12 h, and a second,
+  equivalent `batch15)` block in submit_batch.sh). Bash runs the first match, so the
+  second block was dead code: removed, keeping its stricter input check (all 37
+  test records of every DROP cell). batch15.tsv guards against a second submission.
