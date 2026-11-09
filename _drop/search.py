@@ -655,11 +655,7 @@ def run_baseline(args):
         if rep == 0:
             samples = result.get("samples") or []
             for s in samples[:5]:
-<<<<<<< HEAD
-                # DROP samples carry an F1 score rather than a 0/1 "correct".
-=======
                 # Scored samples carry F1; misses carry correct=0.
->>>>>>> 9d8ea9ad364ca26ff2bc9bb372aa009d0f845d39
                 print(f"    target={s['target']!r} prediction={str(s.get('prediction'))[:70]!r} "
                       f"f1={s.get('f1', s.get('correct'))}")
         print(f"  {args.baseline} rep {rep + 1}/{args.baseline_repeats}: "

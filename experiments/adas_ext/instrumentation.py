@@ -176,11 +176,8 @@ class Instrumentation:
 
     def add_usage(self, role: str, model: str, prompt_tokens: int, completion_tokens: int,
                   reasoning_tokens: int = 0, latency_s: float = 0.0,
-<<<<<<< HEAD
-                  truncated: bool = False, credits: float = 0.0) -> None:
-=======
-                  truncated: bool = False, reasoning_chars: int = 0) -> None:
->>>>>>> 9d8ea9ad364ca26ff2bc9bb372aa009d0f845d39
+                  truncated: bool = False, credits: float = 0.0,
+                  reasoning_chars: int = 0) -> None:
         with self._lock:
             bucket = self.usage[self._key(role)]
             bucket["prompt_tokens"] += prompt_tokens
