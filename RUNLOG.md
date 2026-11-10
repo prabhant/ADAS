@@ -1116,3 +1116,25 @@ Inspect with: bash experiments/slurm/status.sh
   (format-CoT DROP, native CoT 128 x 5; minutes of compute each) was cancelled
   before starting and resubmitted with --time=01:30:00 to backfill: 29045835
   [0,2] (batch15.tsv controls_r). Code unchanged since 37a4e0d.
+- 2026-11-10 04:20: all three GPU jobs still PENDING (Priority) after 6.5 h;
+  SLURM's estimate for the 20-24 h jobs is 2026-11-13 ~21:00, and sbatch
+  --test-only gives similar or later starts on gpu_a100, so nothing was moved.
+- NEXT (follow-up session), as each job finishes:
+  - 29045835_0 ctl_formatcot_drop_mistral-7b: .out shows "test archive: ..." and
+    3 designs tested (selected gen 28, CoT, format-CoT); evaluation_summary 3/3.
+    Check the CoT re-run lands in the panel's 39.0-41.1 range (noise check).
+  - 29045835_2 ctl_native_cot_qwen3-30b-a3b: worker launched with "reasoning
+    parser qwen3"; cot_baseline.json worker_native_reasoning true; truncated calls
+    near 0 (JSON-forced: 6/128 per pass).
+  - 29041160_1 ctl_native_seeds_qwen3-30b-a3b: 7 seeds "Initial Archive" (not
+    cached; new __native cache), "search budget summary" with 0 successes, then
+    7 test runs; evaluation_summary 7/7. No designer server is launched.
+  - 29041162_8 pmg_qwen3.5-35b-a3b_stock: .out prints "designer replies:
+    json_object"; "Initial Archive (cached)" x7; 30 gens (resubmits itself at the
+    20 h deadline if needed); 37/37 tested. Failure histogram vs informed twin
+    (1 failure in 31 attempts): json_object mode may add json/key errors.
+  - Tables: python -m experiments.analysis.controls_report (sections A, B, C;
+    each prints "no results yet" until its cell exists). Then findings.md:
+    a new "# Reviewer controls - batch 15" section at the end (build_site.py reads
+    the "# MGSM panel" / "# MMLU panel completed" tables by heading and 8-row
+    order; do not add rows there).
