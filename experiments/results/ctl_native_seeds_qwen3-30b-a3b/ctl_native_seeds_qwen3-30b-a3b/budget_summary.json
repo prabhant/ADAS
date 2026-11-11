@@ -1,0 +1,11 @@
+{
+  "target_generations": 0,
+  "max_attempts": 3,
+  "successes": 0,
+  "attempts": 0,
+  "exhausted": false,
+  "degenerate": false,
+  "failure_histogram": {},
+  "attempts_per_success": null,
+  "stopped_on_deadline": false
+}

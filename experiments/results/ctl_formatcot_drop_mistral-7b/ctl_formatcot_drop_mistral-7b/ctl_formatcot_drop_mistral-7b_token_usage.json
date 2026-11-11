@@ -1,0 +1,24 @@
+{
+  "test|28|worker": {
+    "prompt_tokens": 5615636,
+    "completion_tokens": 1183192,
+    "reasoning_tokens": 0,
+    "reasoning_chars": 0,
+    "n_calls": 5600,
+    "n_truncated": 137,
+    "latency_s": 31532.234126091003,
+    "credits": 0.0,
+    "model": "mistralai/Mistral-7B-Instruct-v0.2"
+  },
+  "test|initial|worker": {
+    "prompt_tokens": 1184662,
+    "completion_tokens": 238665,
+    "reasoning_tokens": 0,
+    "reasoning_chars": 0,
+    "n_calls": 1600,
+    "n_truncated": 38,
+    "latency_s": 3940.701191186905,
+    "credits": 0.0,
+    "model": "mistralai/Mistral-7B-Instruct-v0.2"
+  }
+}

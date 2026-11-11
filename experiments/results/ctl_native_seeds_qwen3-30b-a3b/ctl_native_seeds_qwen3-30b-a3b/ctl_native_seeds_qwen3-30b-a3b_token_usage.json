@@ -1,0 +1,90 @@
+{
+  "search|initial:Chain-of-Thought|worker": {
+    "prompt_tokens": 26947,
+    "completion_tokens": 109632,
+    "reasoning_tokens": 94685,
+    "reasoning_chars": 294777,
+    "n_calls": 128,
+    "n_truncated": 0,
+    "latency_s": 2837.771653652191,
+    "credits": 0.0,
+    "model": "Qwen/Qwen3-30B-A3B"
+  },
+  "search|initial:Self-Consistency with Chain-of-Thought|worker": {
+    "prompt_tokens": 134735,
+    "completion_tokens": 502897,
+    "reasoning_tokens": 433296,
+    "reasoning_chars": 1314113,
+    "n_calls": 640,
+    "n_truncated": 0,
+    "latency_s": 13020.91108751297,
+    "credits": 0.0,
+    "model": "Qwen/Qwen3-30B-A3B"
+  },
+  "search|initial:Self-Refine (Reflexion)|worker": {
+    "prompt_tokens": 87143,
+    "completion_tokens": 207693,
+    "reasoning_tokens": 182819,
+    "reasoning_chars": 596325,
+    "n_calls": 279,
+    "n_truncated": 0,
+    "latency_s": 4821.013828992844,
+    "credits": 0.0,
+    "model": "Qwen/Qwen3-30B-A3B"
+  },
+  "search|initial:LLM Debate|worker": {
+    "prompt_tokens": 356900,
+    "completion_tokens": 603059,
+    "reasoning_tokens": 512724,
+    "reasoning_chars": 1544011,
+    "n_calls": 896,
+    "n_truncated": 1,
+    "latency_s": 16293.217124938965,
+    "credits": 0.0,
+    "model": "Qwen/Qwen3-30B-A3B"
+  },
+  "search|initial:Step-back Abstraction|worker": {
+    "prompt_tokens": 74853,
+    "completion_tokens": 204570,
+    "reasoning_tokens": 173011,
+    "reasoning_chars": 625648,
+    "n_calls": 256,
+    "n_truncated": 0,
+    "latency_s": 5623.838206768036,
+    "credits": 0.0,
+    "model": "Qwen/Qwen3-30B-A3B"
+  },
+  "search|initial:Quality-Diversity|worker": {
+    "prompt_tokens": 297095,
+    "completion_tokens": 472769,
+    "reasoning_tokens": 410712,
+    "reasoning_chars": 1326292,
+    "n_calls": 640,
+    "n_truncated": 0,
+    "latency_s": 13968.528834104538,
+    "credits": 0.0,
+    "model": "Qwen/Qwen3-30B-A3B"
+  },
+  "search|initial:Dynamic Assignment of Roles|worker": {
+    "prompt_tokens": 53444,
+    "completion_tokens": 209481,
+    "reasoning_tokens": 193781,
+    "reasoning_chars": 648322,
+    "n_calls": 256,
+    "n_truncated": 0,
+    "latency_s": 5286.320519685745,
+    "credits": 0.0,
+    "model": "Qwen/Qwen3-30B-A3B"
+  },
+  "test|initial|worker": {
+    "prompt_tokens": 6837171,
+    "completion_tokens": 13588494,
+    "reasoning_tokens": 11618969,
+    "reasoning_chars": 36752560,
+    "n_calls": 19263,
+    "n_truncated": 6,
+    "latency_s": 488743.62146377563,
+    "credits": 0.0,
+    "model": "Qwen/Qwen3-30B-A3B"
+  }
+}

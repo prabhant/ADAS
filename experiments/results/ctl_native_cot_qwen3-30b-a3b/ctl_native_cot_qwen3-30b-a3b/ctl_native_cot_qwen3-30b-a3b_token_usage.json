@@ -1,0 +1,13 @@
+{
+  "baseline|cot:rep1|worker": {
+    "prompt_tokens": 134735,
+    "completion_tokens": 525193,
+    "reasoning_tokens": 454126,
+    "reasoning_chars": 1388164,
+    "n_calls": 640,
+    "n_truncated": 0,
+    "latency_s": 16700.119827508926,
+    "credits": 0.0,
+    "model": "Qwen/Qwen3-30B-A3B"
+  }
+}
