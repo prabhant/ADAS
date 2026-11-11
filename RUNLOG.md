@@ -1138,3 +1138,20 @@ Inspect with: bash experiments/slurm/status.sh
     a new "# Reviewer controls - batch 15" section at the end (build_site.py reads
     the "# MGSM panel" / "# MMLU panel completed" tables by heading and 8-row
     order; do not add rows there).
+
+### 2026-11-11 - correction; no Copilot work on Snellius
+
+- CORRECTION to two 2026-11-09 bullets: there were no edits "outside this session"
+  and no second agent. The e2e job 29040231, the gpqa run and 1.5 h limit in
+  07_e2e_cpu.slurm, worker_free.slurm's 12 h limit, and the duplicate `batch15)`
+  block (removed in 37a4e0d) were all made by the same session that wrote batch15,
+  which then misattributed them. Commits 4c03f76-1dc6c17 are that session's.
+- User instruction: run nothing that needs GitHub Copilot agents on this machine.
+  Checked 02:05: no Copilot-arm process (run_cell.py, run_parallel.py,
+  copilot_gateway, copilot_probe), no such SLURM job, no
+  experiments/results_copilot here; nothing to cancel. The 3 pending batch15 GPU
+  jobs are vLLM-only. 29045835_0 imports prepare_test_archive from
+  experiments/local/run_cell.py: a pure function that writes the archive JSON (no
+  gateway, no model call). The offline copilot_gateway_test.py / copilot_e2e.py
+  (fake backend, no SDK, no credits) were run here on 2026-11-09 and will not be
+  run here again. The Copilot arm stays on the local Mac.
