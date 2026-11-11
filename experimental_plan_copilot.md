@@ -345,6 +345,9 @@ Cut order if credits or time run short: the Haiku batch searches, then the effor
 searches, then random recombination's test set. The sequential searches and the
 format-CoT controls are never cut. Results go to `findings_copilot_luna.md`.
 
+Status (2026-11-02): every cell ran and nothing was cut; 3,824 credits for the cells and
+66 for the gate. Results are in [findings_copilot_luna.md](findings_copilot_luna.md).
+
 ## Deferred
 
 * The hybrid arm: a Copilot designer with the Snellius Qwen3-30B-A3B worker on MGSM,

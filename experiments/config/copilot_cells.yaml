@@ -20,7 +20,9 @@
 # restarts: the gateway reads the cell's ledger back. `global_max_credits` caps
 # the sum of every ledger under the results root.
 
-global_max_credits: 21000   # 50,000 budget; raised from 8,724 spent for the Luna replication (cap 12,000)
+# 50,000 budget. Raised for the ARC study (experimental_plan_copilot_arc.md): 12,613
+# reconciled from every ledger on 2026-11-03, plus the 12,000-credit ARC tranche.
+global_max_credits: 24613
 
 selection:
   # Filled 2026-10-29 by experiments/local/screen_report.py, mechanically: only the three
@@ -32,6 +34,13 @@ selection:
   # Phase 0: effort changes output tokens for all three workers (Haiku 145 -> 351 from
   # low to high); the Phase 2 worker keeps the effort contrast within one model.
   effort_worker: claude-haiku-5.5
+
+# ARC study: written by `python experiments/local/arc_report.py screen` from the
+# validation screen by the rule fixed in experimental_plan_copilot_arc.md. Until then
+# every cell that renders {worker} from it refuses to run.
+selection_arc:
+  worker: null
+  transfer_workers: []
 
 common:
   shuffle_seed: 0
@@ -74,6 +83,10 @@ domains:
   mmlu: {valid_size: 128, test_size: 800, n_repreat: 1}
   drop: {valid_size: 128, test_size: 800, n_repreat: 1}
   gpqa: {valid_size: 32, test_size: 166, n_repreat: 5}
+  # ARC (experimental_plan_copilot_arc.md): ADAS's fixed 20/60 splits, 5 passes per task.
+  # The tag keys seed caches to the split files (SHA-256 prefixes) and protocol version.
+  arc: {valid_size: 20, test_size: 60, n_repreat: 5, max_workers: 32, max_concurrency: 64,
+        seed_cache_tag: "arcsplit-2c54a6a2-1755f771-v1"}
 
 stage_defaults:
   cp0_smoke:
@@ -167,6 +180,48 @@ stage_defaults:
   cpl_test: {n_generation: 0, test_size: 300, max_calls_per_minute: 0, max_credits: 1000,
              sandbox_timeout: 14400}
 
+  # ARC study (experimental_plan_copilot_arc.md). Cells name `selection_arc`, so the
+  # DROP `selection` above is never re-rendered. Paced only by the shared account pace.
+  cpa_smoke:
+    domain: arc
+    selection_key: selection_arc
+    n_generation: 2
+    valid_size: 4
+    n_repreat: 1
+    test_size: 0
+    max_attempts: 6
+    debug_max: 3
+    search_only: true
+    allow_missing_baseline: true
+    max_calls_per_minute: 0
+    max_credits: 80
+  # A1 screen, validation only: stock seeds into the shared cache, the frozen controls
+  # into a cache of their own, and the CoT number the informed designer is told.
+  cpa_seeds: {domain: arc, selection_key: selection_arc, n_generation: 0, test_size: 0,
+              max_calls_per_minute: 0, max_credits: 800, sandbox_timeout: 14400}
+  cpa_ctrl: {domain: arc, selection_key: selection_arc, n_generation: 0, test_size: 0,
+             max_calls_per_minute: 0, max_credits: 300, sandbox_timeout: 14400,
+             init_agents: {controls: [Direct-Grid CoT, Bare Direct Grid, Format-Explicit Code CoT]}}
+  cpa_baseline: {domain: arc, selection_key: selection_arc, n_generation: 0, test_size: 0,
+                 max_calls_per_minute: 0, max_credits: 200, sandbox_timeout: 14400}
+  # A2: 15 accepted designs (45 attempts), lean test of the seeds and the top 5 designs.
+  cpa_search: &cpa_search
+    domain: arc
+    selection_key: selection_arc
+    n_generation: 15
+    max_attempts: 45
+    debug_max: 3
+    require_seed_cache: true
+    test_top_k: 5
+    test_size: 60
+    max_calls_per_minute: 0
+    max_credits: 1500
+    sandbox_timeout: 14400
+  cpa_batch3: {<<: *cpa_search, proposals_per_round: 3, max_concurrency: 128}
+  cpa_random: {<<: *cpa_search, n_generation: 15}
+  cpa_test: {domain: arc, selection_key: selection_arc, n_generation: 0, test_size: 60,
+             max_calls_per_minute: 0, max_credits: 1000, sandbox_timeout: 14400}
+
 # Each list-valued field expands into one cell per combination.
 matrices:
   - {id: "cp1_bare_{domain}_{worker}", stage: cp1_bare, condition: bare_model, meta: null,
@@ -183,6 +238,21 @@ matrices:
   - {id: "cpl_batch3_{meta}_drop_gpt-6-luna_{seed}", stage: cpl_batch3, group: luna,
      meta: [gpt-6-luna, claude-haiku-5.5], worker: gpt-6-luna, domain: drop, seed: [a, b],
      after: cp1_baseline_cot_drop_gpt-6-luna}
+  # ARC A1 screen: all three workers, validation only (python experiments/local/run_parallel.py
+  # --group arc_screen), then `python experiments/local/arc_report.py screen --write`.
+  - {id: "cpa_seeds_arc_{worker}", stage: cpa_seeds, group: arc_screen, condition: seed_eval,
+     meta: null, worker: [claude-haiku-5.5, gpt-6-luna, gpt-5.6-luna], domain: arc}
+  - {id: "cpa_ctrl_arc_{worker}", stage: cpa_ctrl, group: arc_screen, condition: seed_eval,
+     meta: null, worker: [claude-haiku-5.5, gpt-6-luna, gpt-5.6-luna], domain: arc}
+  - {id: "cp1_baseline_cot_arc_{worker}", stage: cpa_baseline, group: arc_screen, condition: solo_cot,
+     meta: null, worker: [claude-haiku-5.5, gpt-6-luna, gpt-5.6-luna], domain: arc}
+  # ARC A2: two designers x two search modes x two replicates for the selected worker.
+  - {id: "cpa_seq_{meta}_arc_{worker}_{seed}", stage: cpa_search, group: arc_search,
+     meta: [claude-haiku-5.5, gpt-6-luna], worker: "{worker}", domain: arc, seed: [a, b],
+     after: "cp1_baseline_cot_arc_{worker},cpa_seeds_arc_{worker}"}
+  - {id: "cpa_batch3_{meta}_arc_{worker}_{seed}", stage: cpa_batch3, group: arc_search,
+     meta: [claude-haiku-5.5, gpt-6-luna], worker: "{worker}", domain: arc, seed: [a, b],
+     after: "cp1_baseline_cot_arc_{worker},cpa_seeds_arc_{worker}"}
 
 cells:
   # Phase 0: two generations end to end, Claude Haiku 5.5 as designer and worker.
@@ -336,3 +406,93 @@ cells:
      test_agents: {<<: *cot_and_format_control, best_of: cpl_seq_gpt-6-luna_drop_gpt-6-luna_a,
                    seeds: [Chain-of-Thought, Self-Consistency with Chain-of-Thought, LLM Debate]},
      after: [cpl_seq_gpt-6-luna_drop_gpt-6-luna_a]}
+
+  # ---------------------------------------------------------------------------------
+  # ARC study (experimental_plan_copilot_arc.md). Gate cells run by hand; the screen and
+  # search groups with run_parallel.py; selection_arc is written between them.
+  # ---------------------------------------------------------------------------------
+
+  # A0: both designers through the real gateway, the batch path, and every worker's
+  # first ARC calls, on 4 validation tasks with no test phase.
+  - {id: cpa_smoke_seq_claude-haiku-5.5, stage: cpa_smoke, group: arc_gate,
+     meta: claude-haiku-5.5, worker: claude-haiku-5.5}
+  - {id: cpa_smoke_seq_gpt-6-luna, stage: cpa_smoke, group: arc_gate,
+     meta: gpt-6-luna, worker: gpt-6-luna}
+  - {id: cpa_smoke_batch3_claude-haiku-5.5, stage: cpa_smoke, group: arc_gate,
+     meta: claude-haiku-5.5, worker: gpt-5.6-luna, n_generation: 3, proposals_per_round: 3}
+
+  # A2 references on the 60 test tasks, twice (the re-run noise floor): stock code CoT
+  # and the three validated one-call controls. The seeds are tested in every search cell.
+  - id: "cpa_reftest_arc_{worker}"
+    stage: cpa_test
+    group: arc_controls
+    condition: test_archive
+    meta: null
+    worker: "{worker}"
+    domain: arc
+    test_agents: &arc_references
+      seeds: [Chain-of-Thought]
+      controls: [Direct-Grid CoT, Bare Direct Grid, Format-Explicit Code CoT]
+  - {id: "cpa_reftest_arc_{worker}_rerun", stage: cpa_test, group: arc_controls, condition: test_archive,
+     meta: null, worker: "{worker}", domain: arc, test_agents: *arc_references}
+  # A3 compute controls: five independent samples with a whole-grid plurality vote.
+  - {id: "cpa_votetest_arc_{worker}", stage: cpa_test, group: arc_controls, condition: test_archive,
+     meta: null, worker: "{worker}", domain: arc,
+     test_agents: {controls: ["Code Sample Vote (5)", "Direct-Grid Sample Vote (5)"]}}
+  # A3 attribution: every search's selected design with the worker disabled (no credits).
+  - id: "cpa_attrib_arc_{worker}"
+    stage: cpa_test
+    group: arc_attrib
+    condition: test_archive
+    meta: null
+    worker: "{worker}"
+    domain: arc
+    worker_disabled: true
+    max_credits: 5
+    test_agents:
+      selected_of: ["cpa_seq_claude-haiku-5.5_arc_{worker}_a", "cpa_seq_claude-haiku-5.5_arc_{worker}_b",
+                    "cpa_seq_gpt-6-luna_arc_{worker}_a", "cpa_seq_gpt-6-luna_arc_{worker}_b",
+                    "cpa_batch3_claude-haiku-5.5_arc_{worker}_a", "cpa_batch3_claude-haiku-5.5_arc_{worker}_b",
+                    "cpa_batch3_gpt-6-luna_arc_{worker}_a", "cpa_batch3_gpt-6-luna_arc_{worker}_b"]
+    after: "cpa_seq_claude-haiku-5.5_arc_{worker}_a,cpa_seq_claude-haiku-5.5_arc_{worker}_b,cpa_seq_gpt-6-luna_arc_{worker}_a,cpa_seq_gpt-6-luna_arc_{worker}_b,cpa_batch3_claude-haiku-5.5_arc_{worker}_a,cpa_batch3_claude-haiku-5.5_arc_{worker}_b,cpa_batch3_gpt-6-luna_arc_{worker}_a,cpa_batch3_gpt-6-luna_arc_{worker}_b"
+
+  # A3 secondary, subject to the budget gate: random recombination (no designer).
+  - {id: "cpa_random_arc_{worker}", stage: cpa_random, group: arc_secondary,
+     condition: random_recombination, meta: null, worker: "{worker}", domain: arc,
+     after: "cpa_seeds_arc_{worker}"}
+  # Worker effort, no search: CoT, the direct-grid control and each designer's
+  # validation-best sequential design, at low and at high effort.
+  - id: "cpa_effort_arc_{worker}_low"
+    stage: cpa_test
+    group: arc_secondary
+    condition: test_archive
+    meta: null
+    worker: "{worker}"
+    domain: arc
+    worker_reasoning_effort: low
+    test_agents: &arc_effort_agents
+      best_of: [["cpa_seq_claude-haiku-5.5_arc_{worker}_a", "cpa_seq_claude-haiku-5.5_arc_{worker}_b"],
+                ["cpa_seq_gpt-6-luna_arc_{worker}_a", "cpa_seq_gpt-6-luna_arc_{worker}_b"]]
+      seeds: [Chain-of-Thought]
+      controls: [Direct-Grid CoT]
+    after: &arc_seq_cells "cpa_seq_claude-haiku-5.5_arc_{worker}_a,cpa_seq_claude-haiku-5.5_arc_{worker}_b,cpa_seq_gpt-6-luna_arc_{worker}_a,cpa_seq_gpt-6-luna_arc_{worker}_b"
+  - {id: "cpa_effort_arc_{worker}_high", stage: cpa_test, group: arc_secondary, condition: test_archive,
+     meta: null, worker: "{worker}", domain: arc, worker_reasoning_effort: high,
+     test_agents: *arc_effort_agents, after: *arc_seq_cells}
+  # Transfer: the same two designs under the other two workers, with their references.
+  - id: "cpa_transfer_arc_{transfer_workers[0]}"
+    stage: cpa_test
+    group: arc_secondary
+    condition: test_archive
+    meta: null
+    worker: "{transfer_workers[0]}"
+    domain: arc
+    test_agents: &arc_transfer_agents
+      best_of: [["cpa_seq_claude-haiku-5.5_arc_{worker}_a", "cpa_seq_claude-haiku-5.5_arc_{worker}_b"],
+                ["cpa_seq_gpt-6-luna_arc_{worker}_a", "cpa_seq_gpt-6-luna_arc_{worker}_b"]]
+      seeds: [Chain-of-Thought, Self-Consistency with Chain-of-Thought]
+      controls: [Direct-Grid CoT, Format-Explicit Code CoT]
+    after: *arc_seq_cells
+  - {id: "cpa_transfer_arc_{transfer_workers[1]}", stage: cpa_test, group: arc_secondary,
+     condition: test_archive, meta: null, worker: "{transfer_workers[1]}", domain: arc,
+     test_agents: *arc_transfer_agents, after: *arc_seq_cells}

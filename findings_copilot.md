@@ -33,6 +33,9 @@ every search cell. 8,724 AI credits ($87.24) of the 50,000 budget are spent.
   prompt-only designs in the other, at the same accuracy (Q8). Separately run agents
   vary by up to about 3 points on identical questions from service nondeterminism.
 * Claude Opus 5.5 could not be measured: Copilot rejects the ADAS worker prompt for it.
+* A pre-registered replication with GPT-6 Luna as the worker (8 searches, two designers,
+  sequential and batch search, run in parallel) confirms all of this; see
+  [findings_copilot_luna.md](findings_copilot_luna.md).
 
 Raw data: `experiments/results_copilot/` (ledgers, archives, runner logs, probe reports
 in `_probes/`, analysis reports in `_analysis/phase2` and `_analysis/phase3`). Screen

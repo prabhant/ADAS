@@ -186,11 +186,8 @@ class RoleClient:
             reasoning_tokens=reasoning_tokens,
             latency_s=latency,
             truncated=finish_reason == "length",
-<<<<<<< HEAD
             credits=float(credits or 0.0),
-=======
             reasoning_chars=len(reasoning or ""),
->>>>>>> 9d8ea9ad364ca26ff2bc9bb372aa009d0f845d39
         )
 
     # -- public API -----------------------------------------------------------

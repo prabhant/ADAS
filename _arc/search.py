@@ -1,12 +1,16 @@
 import argparse
 import ast
+import builtins
+import contextlib
 import copy
+import io
 import json
 import os
 import pickle
 import random
 import re
 import sys
+import threading
 import time
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +37,7 @@ from experiments.adas_ext.model_router import (
     AGENT_DESIGN_SCHEMA,
     ContextOverflowError,
     build_role_clients,
+    conversation_tag,
     role_client_from_config,
     worker_client_config,
 )
@@ -115,6 +120,67 @@ def get_json_response_from_gpt_reflect(
     return META_CLIENT.chat_json(msg_list, temperature=temperature, schema=AGENT_DESIGN_SCHEMA)
 
 
+class DisabledWorker:
+    """Worker for the attribution intervention: every call fails, so a design keeps
+    only the answers its own code produces without the worker."""
+
+    def __init__(self, model):
+        self.model = model
+
+    def chat_json(self, *args, **kwargs):
+        raise RuntimeError("worker disabled for attribution")
+
+
+class _WorkerCallTracker:
+    """Worker calls per run, so answers given without any worker call are visible.
+
+    Runs are identified by their task Info object; a design that rebuilds the task
+    Info is matched by content, which marks every repeat of that task (conservative
+    for zero-call detection); any other call made on a run's own thread is that run's.
+    """
+
+    def __init__(self, task_infos):
+        self.lock = threading.Lock()
+        self.by_id = {id(info): i for i, info in enumerate(task_infos)}
+        self.by_content = {}
+        for i, info in enumerate(task_infos):
+            self.by_content.setdefault(info.content, []).append(i)
+        self.calls = [0] * len(task_infos)
+        self.content_matched = [0] * len(task_infos)
+        self.thread_matched = [0] * len(task_infos)
+        self.unattributed = 0
+        self.local = threading.local()
+
+    def record(self, input_infos):
+        infos = [i for i in input_infos if isinstance(i, Info)]
+        with self.lock:
+            for info in infos:
+                index = self.by_id.get(id(info))
+                if index is not None:
+                    self.calls[index] += 1
+                    return
+            for info in infos:
+                indices = self.by_content.get(info.content)
+                if indices:
+                    for index in indices:
+                        self.content_matched[index] += 1
+                    return
+            index = getattr(self.local, "index", None)
+            if index is not None:
+                self.thread_matched[index] += 1
+            else:
+                self.unattributed += 1
+
+
+_CALL_TRACKER = None
+
+
+def _track_worker_call(input_infos):
+    tracker = _CALL_TRACKER
+    if tracker is not None:
+        tracker.record(input_infos)
+
+
 class LLMAgentBase():
     """
     Attributes:
@@ -170,6 +236,7 @@ class LLMAgentBase():
 
     def query(self, input_infos: list, instruction, iteration_idx=-1) -> dict:
         system_prompt, prompt = self.generate_prompt(input_infos, instruction)
+        _track_worker_call(input_infos)
         # Provenance of every input is what makes the runtime dataflow graph
         # (analysis Layer 2) reconstructible after the fact.
         input_authors = [i.author for i in input_infos if isinstance(i, Info)]
@@ -379,7 +446,8 @@ def _seed_cache_path(args):
         f"shuffle{args.shuffle_seed}",
         f"rep{args.n_repreat}",
         str(getattr(args, "worker_reasoning_effort", None)),
-    ] + (["native"] if getattr(args, "worker_native_reasoning", False) else []))
+    ] + (["native"] if getattr(args, "worker_native_reasoning", False) else [])
+      + ([args.seed_cache_tag] if getattr(args, "seed_cache_tag", None) else []))
     return os.path.join(args.seed_cache_dir or os.path.join(args.save_dir, "seed_cache"), f"{key}.json")
 
 
@@ -430,11 +498,17 @@ def _attach_fitness(args, solution, result, generation):
         "truncated_calls": worker_usage.get("n_truncated", 0),
         "reasoning_chars": worker_usage.get("reasoning_chars", 0),
         "tokens_per_question": total_tokens / n_questions,
+        # AI credits, non-zero only behind the Copilot gateway: cost in money, not tokens.
+        "credits": worker_usage.get("credits", 0.0),
+        "credits_per_question": worker_usage.get("credits", 0.0) / n_questions,
         "wallclock_s": result.get("wallclock_s"),
     }
     kinds = _answer_kinds(result)
     if kinds is not None:
         solution['resource']['answer_kinds'] = kinds
+    if result.get("worker_calls_per_question") is not None:
+        solution['valid_worker_calls_per_question'] = result["worker_calls_per_question"]
+        solution['valid_answer_sources'] = result.get("answer_sources")
 
     if getattr(args, "cost_lambda", 0.0) > 0:
         cost = solution['resource']["tokens_per_question"] / 1000.0
@@ -482,7 +556,12 @@ def search(args):
         else:
             start = 0
     else:
-        archive = [] if args.init_archive == "empty" else get_init_archive()
+        if args.init_archive_file:
+            # Reference agents (controls) evaluated through the same path as the seeds.
+            with open(args.init_archive_file) as handle:
+                archive = json.load(handle)
+        else:
+            archive = [] if args.init_archive == "empty" else get_init_archive()
         start = 0
 
     seed_cache = _load_seed_cache(args)
@@ -519,7 +598,8 @@ def search(args):
 
         _attach_fitness(args, solution, result, "initial")
         seed_cache[solution['name']] = {
-            k: solution[k] for k in ('fitness', 'raw_median_accuracy', 'valid_per_question', 'resource')
+            k: solution[k] for k in ('fitness', 'raw_median_accuracy', 'valid_per_question', 'resource',
+                                     'valid_worker_calls_per_question', 'valid_answer_sources')
             if k in solution
         }
         _save_seed_cache(args, seed_cache)
@@ -539,19 +619,150 @@ def search(args):
     # the stock `for n in range(...)` with `n -= 1` silently skips failed
     # generations, making search budget correlate with meta-agent capability.
     budget = BudgetController(args.target_generations, args.max_attempts, completed=start)
-    stopped_on_deadline = False
+    if args.proposals_per_round > 1:
+        stopped_on_deadline = _search_batched(args, archive, budget, file_path)
+    else:
+        stopped_on_deadline = _search_sequential(args, archive, budget, file_path)
+
+    summary = budget.summary()
+    summary["stopped_on_deadline"] = stopped_on_deadline
+    print(f"search budget summary: {json.dumps(summary)}")
+    os.makedirs(os.path.join(args.save_dir, args.run_id), exist_ok=True)
+    with open(os.path.join(args.save_dir, args.run_id, "budget_summary.json"), 'w') as handle:
+        json.dump(summary, handle, indent=2)
+    instrumentation.write(os.path.join(args.save_dir, args.run_id))
+
+
+def _run_attempt(args, archive, msg_list, generation):
+    """Propose one design and evaluate it, debugging it up to --debug_max times.
+
+    Touches no shared search state, so a batch round runs several at once; the
+    caller books the returned outcome.
+    """
+    instrumentation = get_instrumentation()
+    failure_trace = []
+    try:
+        next_solution = _propose_solution(args, archive, msg_list, generation)
+    except Exception as e:
+        category = classify_failure(e)
+        print(f"During LLM generate new solution [{category}]:")
+        print(e)
+        instrumentation.record_failure(category, str(e), stage="propose")
+        failure_trace.append({"stage": "propose", "category": category, "message": str(e)[:2000]})
+        return {"status": "failure", "terminal_failure": category, "debug_attempts": 0,
+                "solution": None, "failure_trace": failure_trace, "meta_reasoning": _meta_reasoning()}
+
+    result = None
+    debug_attempts = 0
+    terminal_failure = None
+    failed_solution = None
+    for debug_round in range(args.debug_max):
+        try:
+            result = run_evaluation(args, next_solution["code"])
+            if np.mean(result["acc_list"]) < 0.01 and SEARCHING_MODE:
+                raise Exception("All 0 accuracy")
+            break
+        except DeadlineReached as e:
+            return {"status": "deadline", "error": e}
+        except Exception as e:
+            result = None
+            debug_attempts += 1
+            terminal_failure = classify_failure(e)
+            # Keep the source that actually failed. next_solution is about to
+            # be replaced by a revision, and pairing a failure category with
+            # code that was never run would corrupt Q6 and Q9.
+            failed_solution = copy.deepcopy(next_solution)
+            print(f"During evaluation [{terminal_failure}]:")
+            print(e)
+            instrumentation.record_failure(terminal_failure, str(e), stage="evaluate")
+            failure_trace.append({"stage": "evaluate", "category": terminal_failure, "message": str(e)[:2000]})
+            msg_list.append({"role": "assistant", "content": str(next_solution)})
+            msg_list.append({"role": "user", "content": f"Error during evaluation:\n{e}\nCarefully consider where you went wrong in your latest implementation. Using insights from previous attempts, try to debug the current code to implement the same thought. Repeat your previous thought in 'thought', and put your thinking for debugging in 'debug_thought'"})
+            if args.search_mode == "random":
+                break
+            if debug_round == args.debug_max - 1:
+                break  # nothing would evaluate the revision
+            try:
+                next_solution = get_json_response_from_gpt_reflect(msg_list, args.model)
+            except Exception as e:
+                terminal_failure = classify_failure(e)
+                print(f"During LLM generate new solution [{terminal_failure}]:")
+                print(e)
+                instrumentation.record_failure(terminal_failure, str(e), stage="debug")
+                failure_trace.append({"stage": "debug", "category": terminal_failure, "message": str(e)[:2000]})
+                break
+
+    if result is None:
+        return {"status": "failure", "terminal_failure": terminal_failure or "runtime_exception",
+                "debug_attempts": debug_attempts, "solution": failed_solution or next_solution,
+                "failure_trace": failure_trace, "meta_reasoning": _meta_reasoning()}
+    return {"status": "success", "solution": next_solution, "result": result,
+            "debug_attempts": debug_attempts, "failure_trace": failure_trace,
+            "meta_reasoning": _meta_reasoning()}
+
+
+def _record_outcome(args, archive, budget, outcome, generation, attempt, design_id,
+                    archive_context, file_path, extra=None):
+    """Book one finished attempt at ``generation``: a failure is kept as abandoned, a
+    success joins the archive, which is saved so a stopped search resumes."""
+    instrumentation = get_instrumentation()
+    if outcome["status"] != "success":
+        budget.record_failure(outcome["terminal_failure"], outcome["debug_attempts"],
+                              outcome["failure_trace"], attempt=attempt)
+        # Failed designs are kept. Discarding them biases every downstream
+        # metric toward the subset each model could successfully produce.
+        instrumentation.record_abandoned(generation, attempt, outcome["terminal_failure"],
+                                         outcome["debug_attempts"], outcome["solution"],
+                                         outcome["failure_trace"], design_id=design_id,
+                                         archive_context=archive_context,
+                                         meta_reasoning=outcome["meta_reasoning"])
+        return False
+
+    next_solution = outcome["solution"]
+    budget.record_success(outcome["debug_attempts"], outcome["failure_trace"], attempt=attempt)
+    _attach_fitness(args, next_solution, outcome["result"], generation)
+    next_solution['generation'] = generation
+    next_solution['attempt'] = attempt
+    next_solution['debug_attempts'] = outcome["debug_attempts"]
+    next_solution['failure_trace'] = outcome["failure_trace"]
+    next_solution['meta_model'] = args.model
+    next_solution['worker_model'] = args.worker_model
+    next_solution['run_id'] = args.run_id
+    next_solution['design_id'] = design_id
+    next_solution['archive_context'] = archive_context
+    next_solution['meta_reasoning'] = outcome["meta_reasoning"]
+    next_solution['meta_usage'] = instrumentation.usage_for(generation, phase="search").get("meta", {})
+    next_solution.update(extra or {})
+
+    if 'debug_thought' in next_solution:
+        del next_solution['debug_thought']
+    if 'reflection' in next_solution:
+        del next_solution['reflection']
+    archive.append(next_solution)
+
+    os.makedirs(os.path.dirname(file_path), exist_ok=True)
+    with open(file_path, 'w') as json_file:
+        json.dump(archive, json_file, indent=4)
+    instrumentation.write(os.path.join(args.save_dir, args.run_id))
+    return True
+
+
+def _search_sequential(args, archive, budget, file_path):
+    """The ADAS loop: one proposal per generation, each seeing every earlier result.
+
+    Returns True when it stopped on the walltime deadline.
+    """
+    instrumentation = get_instrumentation()
     while budget.should_continue():
         # Stop between generations rather than being SIGKILLed inside one. The
         # archive is written after every success, so a clean stop resumes.
         if args.deadline_epoch and time.time() >= args.deadline_epoch:
             print(f"stopping before generation {budget.successes + 1}: within "
                   f"the walltime safety margin")
-            stopped_on_deadline = True
-            break
+            return True
         generation, attempt = budget.begin_attempt()
         print(f"============Generation {generation + 1} (attempt {attempt}/{budget.max_attempts})=================")
         instrumentation.set_context(generation=generation + 1, attempt=attempt, phase="search")
-        failure_trace = []
 
         system_prompt, prompt = get_prompt(archive)
         design_id = f"{args.run_id}/g{generation + 1}/a{attempt}"
@@ -562,115 +773,74 @@ def search(args):
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt},
         ]
-        try:
-            next_solution = _propose_solution(args, archive, msg_list, generation)
-        except Exception as e:
-            category = classify_failure(e)
-            print(f"During LLM generate new solution [{category}]:")
-            print(e)
-            instrumentation.record_failure(category, str(e), stage="propose")
-            failure_trace.append({"stage": "propose", "category": category, "message": str(e)[:2000]})
-            budget.record_failure(category, debug_attempts=0, failure_trace=failure_trace)
-            instrumentation.record_abandoned(generation + 1, attempt, category, 0, None,
-                                             failure_trace, design_id=design_id,
-                                             archive_context=archive_context,
-                                             meta_reasoning=_meta_reasoning())
-            continue
-
-        result = None
-        debug_attempts = 0
-        terminal_failure = None
-        failed_solution = None
-        deadline_hit = None
-        for debug_round in range(args.debug_max):
-            try:
-                result = run_evaluation(args, next_solution["code"])
-                if np.mean(result["acc_list"]) < 0.01 and SEARCHING_MODE:
-                    raise Exception("All 0 accuracy")
-                break
-            except DeadlineReached as e:
-                result, deadline_hit = None, e
-                break
-            except Exception as e:
-                result = None
-                debug_attempts += 1
-                terminal_failure = classify_failure(e)
-                # Keep the source that actually failed. next_solution is about to
-                # be replaced by a revision, and pairing a failure category with
-                # code that was never run would corrupt Q6 and Q9.
-                failed_solution = copy.deepcopy(next_solution)
-                print(f"During evaluation [{terminal_failure}]:")
-                print(e)
-                instrumentation.record_failure(terminal_failure, str(e), stage="evaluate")
-                failure_trace.append({"stage": "evaluate", "category": terminal_failure, "message": str(e)[:2000]})
-                msg_list.append({"role": "assistant", "content": str(next_solution)})
-                msg_list.append({"role": "user", "content": f"Error during evaluation:\n{e}\nCarefully consider where you went wrong in your latest implementation. Using insights from previous attempts, try to debug the current code to implement the same thought. Repeat your previous thought in 'thought', and put your thinking for debugging in 'debug_thought'"})
-                if args.search_mode == "random":
-                    break
-                if debug_round == args.debug_max - 1:
-                    break  # nothing would evaluate the revision
-                try:
-                    next_solution = get_json_response_from_gpt_reflect(msg_list, args.model)
-                except Exception as e:
-                    terminal_failure = classify_failure(e)
-                    print(f"During LLM generate new solution [{terminal_failure}]:")
-                    print(e)
-                    instrumentation.record_failure(terminal_failure, str(e), stage="debug")
-                    failure_trace.append({"stage": "debug", "category": terminal_failure, "message": str(e)[:2000]})
-                    break
-
-        if deadline_hit is not None:
+        outcome = _run_attempt(args, archive, msg_list, generation)
+        if outcome["status"] == "deadline":
             # Not counted against the designer; the resubmitted job redoes this generation.
-            print(f"stopping during generation {generation + 1}: {deadline_hit}")
+            print(f"stopping during generation {generation + 1}: {outcome['error']}")
             budget.void_attempt()
-            stopped_on_deadline = True
-            break
+            return True
+        _record_outcome(args, archive, budget, outcome, generation + 1, attempt, design_id,
+                        archive_context, file_path)
+    return False
 
-        if result is None:
-            budget.record_failure(terminal_failure or "runtime_exception", debug_attempts, failure_trace)
-            # Failed designs are kept. Discarding them biases every downstream
-            # metric toward the subset each model could successfully produce.
-            instrumentation.record_abandoned(generation + 1, attempt,
-                                             terminal_failure or "runtime_exception",
-                                             debug_attempts,
-                                             failed_solution or next_solution, failure_trace,
-                                             design_id=design_id,
-                                             archive_context=archive_context,
-                                             meta_reasoning=_meta_reasoning())
-            continue
 
-        outcome = budget.record_success(debug_attempts, failure_trace)
-        _attach_fitness(args, next_solution, result, generation + 1)
-        next_solution['generation'] = generation + 1
-        next_solution['attempt'] = attempt
-        next_solution['debug_attempts'] = debug_attempts
-        next_solution['failure_trace'] = failure_trace
-        next_solution['meta_model'] = args.model
-        next_solution['worker_model'] = args.worker_model
-        next_solution['run_id'] = args.run_id
-        next_solution['design_id'] = design_id
-        next_solution['archive_context'] = archive_context
-        next_solution['meta_reasoning'] = _meta_reasoning()
-        next_solution['meta_usage'] = instrumentation.usage_for(generation + 1).get("meta", {})
+def _search_batched(args, archive, budget, file_path):
+    """Batch rounds: --proposals_per_round designs proposed from one archive snapshot,
+    designed and evaluated concurrently, then booked in proposal order.
 
-        if 'debug_thought' in next_solution:
-            del next_solution['debug_thought']
-        if 'reflection' in next_solution:
-            del next_solution['reflection']
-        archive.append(next_solution)
+    Every proposal in a round sees the same archive, so the designer learns from
+    results once per round instead of once per design; that staleness is the
+    condition this mode measures. Returns True when it stopped on the deadline.
+    """
+    instrumentation = get_instrumentation()
+    round_index = max([e.get('round', 0) for e in archive if isinstance(e.get('round'), int)] or [0])
+    while budget.should_continue():
+        if args.deadline_epoch and time.time() >= args.deadline_epoch:
+            print(f"stopping before generation {budget.successes + 1}: within "
+                  f"the walltime safety margin")
+            return True
+        round_index += 1
+        n = min(args.proposals_per_round, budget.remaining_slots())
+        generation_index = budget.successes
+        system_prompt, prompt = get_prompt(archive)
+        archive_context = [e.get('design_id') or e.get('name') for e in archive]
+        slots = []
+        for index in range(n):
+            _, attempt = budget.begin_attempt()
+            # Usage is billed to a provisional label until booking fixes the generation.
+            slots.append({"index": index, "attempt": attempt, "label": f"round{round_index}:p{index}",
+                          "design_id": f"{args.run_id}/r{round_index}/p{index}/a{attempt}"})
+        print(f"============Round {round_index}: {n} proposals from generation {generation_index + 1} "
+              f"(attempts {slots[0]['attempt']}-{slots[-1]['attempt']}/{budget.max_attempts})=================")
 
-        os.makedirs(os.path.dirname(file_path), exist_ok=True)
-        with open(file_path, 'w') as json_file:
-            json.dump(archive, json_file, indent=4)
-        instrumentation.write(os.path.join(args.save_dir, args.run_id))
+        def propose_and_evaluate(slot):
+            msg_list = [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": prompt},
+            ]
+            with instrumentation.thread_context(slot["label"], slot["attempt"], phase="search"), \
+                    conversation_tag(slot["design_id"]):
+                return _run_attempt(args, archive, msg_list, generation_index)
 
-    summary = budget.summary()
-    summary["stopped_on_deadline"] = stopped_on_deadline
-    print(f"search budget summary: {json.dumps(summary)}")
-    os.makedirs(os.path.join(args.save_dir, args.run_id), exist_ok=True)
-    with open(os.path.join(args.save_dir, args.run_id, "budget_summary.json"), 'w') as handle:
-        json.dump(summary, handle, indent=2)
-    instrumentation.write(os.path.join(args.save_dir, args.run_id))
+        with ThreadPoolExecutor(max_workers=n) as pool:
+            outcomes = list(pool.map(propose_and_evaluate, slots))
+
+        stopped = False
+        for slot, outcome in zip(slots, outcomes):
+            generation = budget.successes + 1
+            instrumentation.relabel_generation(slot["label"], generation)
+            if outcome["status"] == "deadline":
+                print(f"stopping during round {round_index}: {outcome['error']}")
+                budget.void_attempt()
+                stopped = True
+                continue
+            _record_outcome(args, archive, budget, outcome, generation, slot["attempt"],
+                            slot["design_id"], archive_context, file_path,
+                            extra={"round": round_index, "proposal_index": slot["index"],
+                                   "proposals_per_round": args.proposals_per_round})
+        if stopped:
+            return True
+    return False
 
 
 # Stage 0.5 reference conditions. The bare agent is the floor for Q1 and the
@@ -775,9 +945,24 @@ def evaluate(args):
             archive = json.load(json_file)
         sol = archive[current_idx]
         cap = _test_timeout(args, sol)
+        selected = _selected_for_test(args, archive, current_idx)
         # Designs whose test run failed are retried in place; results are matched by position.
-        if current_idx < len(eval_archive) and not _should_retest(eval_archive[current_idx], cap):
+        if current_idx < len(eval_archive) and not _should_retest(eval_archive[current_idx], cap) \
+                and not (selected and eval_archive[current_idx].get('test_skipped')):
             current_idx += 1
+            continue
+        if not selected:
+            # Lean protocol: a placeholder keeps results aligned by position.
+            skipped = {k: v for k, v in sol.items() if not k.startswith('test_')}
+            skipped['test_skipped'] = True
+            if current_idx < len(eval_archive):
+                eval_archive[current_idx] = skipped
+            else:
+                eval_archive.append(skipped)
+            current_idx += 1
+            os.makedirs(os.path.dirname(eval_file_path), exist_ok=True)
+            with open(eval_file_path, 'w') as json_file:
+                json.dump(eval_archive, json_file, indent=4)
             continue
         if args.deadline_epoch and time.time() >= args.deadline_epoch:
             print(f"stopping test evaluation before design {current_idx}: within the walltime safety margin")
@@ -813,6 +998,11 @@ def evaluate(args):
             kinds = _answer_kinds(result)
             if kinds is not None:
                 sol['test_answer_kinds'] = kinds
+            if result.get("worker_calls_per_question") is not None:
+                sol['test_worker_calls_per_question'] = result["worker_calls_per_question"]
+                sol['test_answer_sources'] = result.get("answer_sources")
+            if args.worker_disabled:
+                sol['test_worker_disabled'] = True
         if idx < len(eval_archive):
             eval_archive[idx] = sol
         else:
@@ -824,6 +1014,21 @@ def evaluate(args):
             json.dump(eval_archive, json_file, indent=4)
         instrumentation.write(os.path.join(args.save_dir, args.run_id))
     _write_evaluation_summary(args, eval_archive, len(archive), stopped_on_deadline)
+
+
+def _selected_for_test(args, archive, idx):
+    """Whether design ``idx`` gets a test run.
+
+    ``--test_top_k`` 0 tests every design (the ADAS protocol). Otherwise only the
+    seed agents and the k best generated designs by validation accuracy, earliest
+    generation first on ties, so selection never looks at test results.
+    """
+    top_k = getattr(args, "test_top_k", 0) or 0
+    if top_k <= 0 or archive[idx].get('generation') == 'initial':
+        return True
+    generated = [i for i, e in enumerate(archive) if e.get('generation') != 'initial']
+    ranked = sorted(generated, key=lambda i: (-archive[i].get('raw_median_accuracy', 0.0), i))
+    return idx in ranked[:top_k]
 
 
 def _test_timeout(args, sol):
@@ -860,7 +1065,8 @@ def _write_evaluation_summary(args, eval_archive, n_designs, stopped_on_deadline
     """Read by maybe_resubmit: a test evaluation stopped by the deadline needs another job."""
     summary = {
         "designs": n_designs,
-        "tested": sum(1 for e in eval_archive if not e.get('test_error')),
+        "tested": sum(1 for e in eval_archive if not e.get('test_error') and not e.get('test_skipped')),
+        "skipped": sum(1 for e in eval_archive if e.get('test_skipped')),
         "test_errors": sum(1 for e in eval_archive if e.get('test_error')),
         "untested": n_designs - len(eval_archive),
         "stopped_on_deadline": stopped_on_deadline,
@@ -903,7 +1109,9 @@ def run_evaluation(args, forward_str, timeout=None):
     if args.no_sandbox:
         result = _sandboxed_evaluate(**kwargs)
     else:
-        policy = SandboxPolicy.from_args(args, [args.worker_base_url, args.meta_base_url])
+        # Worker only: behind the Copilot gateway the meta port bills the designer
+        # model, and generated code has no business reaching it.
+        policy = SandboxPolicy.from_args(args, [args.worker_base_url])
         policy.timeout_s = limit
         try:
             result = run_sandboxed(_ENTRY_MODULE, "_sandboxed_evaluate", kwargs, policy)
@@ -924,16 +1132,22 @@ def _sandboxed_evaluate(args, forward_str, worker_config, searching_mode, run_id
 
     instrumentation = set_instrumentation(Instrumentation(run_id=run_id))
     instrumentation.set_context(generation=generation, attempt=attempt, phase=phase)
-    configure_clients(worker=role_client_from_config(worker_config))
+    if getattr(args, "worker_disabled", False):
+        configure_clients(worker=DisabledWorker(args.worker_model))
+    else:
+        configure_clients(worker=role_client_from_config(worker_config))
 
     started = time.time()
     acc_list, samples, n_crashed = evaluate_forward_fn(args, forward_str)
     kinds = samples.pop()["answer_kinds"] if samples and "answer_kinds" in samples[-1] else None
+    provenance = samples.pop()["provenance"] if samples and "provenance" in samples[-1] else {}
     return {
         "acc_list": acc_list,
         "samples": samples,
         "n_crashed": n_crashed,
         "answer_kinds": kinds,
+        "worker_calls_per_question": provenance.get("worker_calls"),
+        "answer_sources": provenance.get("answer_sources"),
         "wallclock_s": time.time() - started,
         "usage": instrumentation.usage_for(generation, phase=phase),
         "instrumentation": instrumentation.snapshot(),
@@ -959,6 +1173,61 @@ def _forward_for_mode(agent_system, crashes):
 
 
 _DATASET_ROOT = os.path.join(_REPO_ROOT, "dataset")
+
+# Agent code that reaches evaluation internals could recover the test labels the
+# scorer holds; ARC designs never need any of these.
+_FORBIDDEN_IN_AGENT = re.compile(
+    r"\b(?:_current_frames|_getframe|get_objects|get_referrers|get_referents|f_locals|f_globals|f_back"
+    r"|__globals__|FileIO|open_code|load_arc_tasks|_DATASET_ROOT|_REPO_ROOT|_CALL_TRACKER"
+    r"|test_data_path|val_data_path)\b|sampled_arc|ARC-800|results_copilot")
+
+
+def _label_roots(args):
+    """Directories holding labels or scored results, unreadable while agent code runs."""
+    roots = {os.path.realpath(_DATASET_ROOT), os.path.realpath(args.save_dir)}
+    for path in (args.val_data_path, args.test_data_path):
+        roots.add(os.path.dirname(os.path.realpath(path)))
+    for rel in ("results", os.path.join("experiments", "results"), os.path.join("experiments", "results_copilot")):
+        roots.add(os.path.realpath(os.path.join(_REPO_ROOT, rel)))
+    if os.environ.get("ADAS_COPILOT_RESULTS_ROOT"):
+        roots.add(os.path.realpath(os.environ["ADAS_COPILOT_RESULTS_ROOT"]))
+    return tuple(sorted(roots))
+
+
+@contextlib.contextmanager
+def _deny_label_reads(roots):
+    """Block opening anything under ``roots`` for the duration of the agent runs."""
+    def blocked(path):
+        try:
+            resolved = os.path.realpath(os.fspath(path))
+        except TypeError:
+            return False
+        return any(resolved == root or resolved.startswith(root + os.sep) for root in roots)
+
+    def guard(real):
+        def guarded(file, *a, **k):
+            if blocked(file):
+                raise PermissionError(f"evaluation data is not readable by agent code: {file!r}")
+            return real(file, *a, **k)
+        return guarded
+
+    saved = (builtins.open, io.open, os.open)
+    builtins.open, io.open, os.open = (guard(f) for f in saved)
+    try:
+        yield
+    finally:
+        builtins.open, io.open, os.open = saved
+
+
+def _answer_source(res):
+    """Where a run's final answer came from: worker-written code, a worker field, or neither."""
+    if res is None:
+        return "none"
+    if isinstance(res, Info):
+        if "code evaluator" in str(res.author):
+            return "code_evaluator"
+        return "agent_field"
+    return "direct_value"
 
 
 def load_arc_tasks(path):
@@ -1004,6 +1273,11 @@ def _score_arc(res, task):
 
 
 def evaluate_forward_fn(args, forward_str):
+    global _CALL_TRACKER
+    forbidden = _FORBIDDEN_IN_AGENT.search(forward_str)
+    if forbidden:
+        raise AssertionError(f"The agent code uses '{forbidden.group(0)}', which reaches evaluation "
+                             f"internals. Agents may use only taskInfo, the examples and the worker.")
     # dynamically define forward()
     # modified from https://github.com/luchris429/DiscoPOP/blob/main/scripts/launch_evo.py
     namespace = {}
@@ -1036,12 +1310,20 @@ def evaluate_forward_fn(args, forward_str):
         systems.append(AgentSystem(copy.deepcopy(examples), copy.deepcopy(test_input)))
 
     crashes = []
+    tracker = _WorkerCallTracker(task_queue)
 
     def run(index):
-        return _forward_for_mode(systems[index], crashes)(task_queue[index])
-
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        results = list(tqdm(executor.map(run, range(len(task_queue))), total=len(task_queue)))
+        tracker.local.index = index
+        try:
+            return _forward_for_mode(systems[index], crashes)(task_queue[index])
+        finally:
+            tracker.local.index = None
+    _CALL_TRACKER = tracker
+    try:
+        with _deny_label_reads(_label_roots(args)), ThreadPoolExecutor(max_workers=max_workers) as executor:
+            results = list(tqdm(executor.map(run, range(len(task_queue))), total=len(task_queue)))
+    finally:
+        _CALL_TRACKER = None
 
     acc_list, samples, kinds = [], [], {}
     for q_idx, res in enumerate(results):
@@ -1061,6 +1343,15 @@ def evaluate_forward_fn(args, forward_str):
     print(f"answer kinds: {json.dumps(kinds, sort_keys=True)}")
     if crashes:
         print(f"crashed questions: {len(crashes)}, e.g. {crashes[0]}")
+    # Calls matched only by task text count too: zero means no worker call could have served the run.
+    worker_calls = [a + b + c for a, b, c in zip(tracker.calls, tracker.content_matched, tracker.thread_matched)]
+    sources = [_answer_source(res) for res in results]
+    zero_call_correct = sum(1 for c, ok in zip(worker_calls, acc_list) if ok and c == 0)
+    if tracker.unattributed or zero_call_correct:
+        print(f"worker calls not attributable to a task: {tracker.unattributed}; "
+              f"correct runs with no worker call: {zero_call_correct}")
+    samples.append({"provenance": {"worker_calls": worker_calls, "answer_sources": sources,
+                                   "unattributed_calls": tracker.unattributed}})
     samples.append({"answer_kinds": kinds})
     return acc_list, samples, len(crashes)
 
@@ -1124,6 +1415,10 @@ def build_parser():
                         help="Successful archive entries to collect. Defaults to --n_generation.")
     parser.add_argument('--max_attempts', type=int, default=None,
                         help="Total tries allowed. Defaults to 3x --target_generations.")
+    parser.add_argument('--proposals_per_round', type=int, default=1,
+                        help="Designs proposed per round from one archive snapshot and evaluated "
+                             "concurrently. 1 is the ADAS loop; above 1 the designer sees results "
+                             "once per round.")
 
     # --- conditions ---
     parser.add_argument('--init_archive', type=str, default='seed', choices=['seed', 'empty'])
@@ -1147,6 +1442,16 @@ def build_parser():
 
     parser.add_argument('--search_only', action='store_true', default=False)
     parser.add_argument('--evaluate_only', action='store_true', default=False)
+    parser.add_argument('--test_top_k', type=int, default=0,
+                        help="Test only the seed agents and the k best generated designs by "
+                             "validation accuracy; 0 tests every design (the ADAS protocol).")
+    parser.add_argument('--init_archive_file', type=str, default=None,
+                        help="JSON list of agents to start from instead of the seed archive "
+                             "(reference controls evaluated like seeds).")
+    parser.add_argument('--seed_cache_tag', type=str, default=None,
+                        help="Extra seed-cache key: split and protocol identity.")
+    parser.add_argument('--worker_disabled', action='store_true', default=False,
+                        help="Every worker call fails: what a design answers without the worker.")
     parser.add_argument('--seed_cache_dir', type=str, default=None,
                         help="Shared seed-fitness cache; default is per cell under --save_dir.")
     parser.add_argument('--require_seed_cache', action='store_true', default=False)
@@ -1169,6 +1474,8 @@ def build_parser():
 
 if __name__ == "__main__":
     args = build_parser().parse_args()
+    if args.proposals_per_round < 1:
+        raise SystemExit("--proposals_per_round must be at least 1")
     if args.run_id is None:
         args.run_id = args.expr_name
     if args.target_generations is None:

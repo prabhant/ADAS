@@ -149,9 +149,20 @@ python experiments/local/run_parallel.py --group luna --dry_run
 python experiments/local/run_parallel.py --group luna
 ```
 
-DROP cells can also propose several designs per round from one archive snapshot
-(`proposals_per_round` in the cell grid, `--proposals_per_round` for `_drop/search.py`);
-the default of 1 is the ADAS loop.
+DROP and ARC cells can also propose several designs per round from one archive snapshot
+(`proposals_per_round` in the cell grid, `--proposals_per_round` for `_drop/search.py`
+and `_arc/search.py`); the default of 1 is the ADAS loop.
+
+The ARC study ([experimental_plan_copilot_arc.md](experimental_plan_copilot_arc.md))
+screens the three workers on validation, then applies its pre-registered rule, which
+writes `selection_arc` only when a worker qualifies. Its results are in
+[findings_copilot_arc.md](findings_copilot_arc.md).
+
+```bash
+python experiments/local/run_parallel.py --group arc_gate
+python experiments/local/run_parallel.py --group arc_screen --run_cell_args --pace_rates all=200
+python experiments/local/arc_report.py screen --write
+```
 
 > [!WARNING]
 > These runs spend real AI credits. Keep the caps in `copilot_cells.yaml` and run
@@ -163,6 +174,7 @@ Offline tests, no credentials or credits needed:
 python experiments/tests/copilot_gateway_test.py
 python experiments/tests/copilot_e2e.py
 python experiments/tests/search_e2e.py gpqa
+python experiments/tests/search_e2e.py arc
 ```
 
 ## Running Instructions
