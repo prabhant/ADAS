@@ -1026,6 +1026,17 @@ tables in findings_copilot.md.
   max_retry_wait 3000 s (lid-close outages, no failed calls), run_cell
   --max_calls_per_minute; stop a cell with SIGINT, not SIGTERM. Spend 8,724 credits total.
   Nothing committed. NEXT (optional): more designers from the reserve, the hybrid arm.
+- 2026-10-30: GPT-6 Luna replication (pre-registered in experimental_plan_copilot.md),
+  findings in findings_copilot_luna.md. New: shared account pace across gateways
+  (SharedPacer, pace_rates {all: 550}; the rate limit is per account), tagged designer
+  sessions, thread-local instrumentation, _drop/search.py --proposals_per_round (batch
+  rounds), run_parallel.py (after: deps, .cell_done.json), replication_report.py;
+  run_cell.py treats SIGTERM like SIGINT. Offline suites green. 20 cells in 7.7 h,
+  241k calls, 1,019 rate-limit errors (not billed), 0 failed worker calls; 3,824 credits
+  + 66 gate; campaign total 12,613. Results: 8/8 searches beat SC (+5.9 to +25.4), 0/8 beat
+  format-CoT 94.0% (best -0.2/-0.7); Haiku-for-Luna 90-94% in 3/4, Luna-for-Luna 75-81%
+  (rarely writes the format instruction); batch K=3 no detectable loss, 2-3x faster;
+  random 0/40 above best seed. Nothing committed.
 
 ### 2026-11-09 - merge 33a9443 left conflict markers; fixed. batch15 prepared (reviewer controls)
 

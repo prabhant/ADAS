@@ -352,8 +352,9 @@ def report(root: str) -> dict:
                         "Design vs format-CoT [95% CI]"], rows))
 
     total = sum(Cell(root, c).credits() for c in os.listdir(root)
-                if c.startswith("cpl_") or (WORKER in c and c.startswith(("cp1_baseline", "cp3_effort_baseline"))))
-    lines.append(f"\nCredits spent on the replication so far: {total:.0f}.")
+                if (c.startswith("cpl_") and not c.startswith("cpl_smoke"))
+                or (WORKER in c and c.startswith(("cp1_baseline", "cp3_effort_baseline"))))
+    lines.append(f"\nCredits spent on the replication cells (gate smoke cells excluded): {total:.0f}.")
     result["credits"] = total
     result["markdown"] = "\n".join(lines)
     return result
