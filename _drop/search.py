@@ -13,6 +13,7 @@ import numpy as np
 from tqdm import tqdm
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+STOCK_DROP_FILE = os.path.join(_REPO_ROOT, "dataset", "drop_v0_dev.jsonl.gz")
 if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
@@ -237,7 +238,8 @@ def _seed_cache_path(args):
         f"shuffle{args.shuffle_seed}",
         f"rep{args.n_repreat}",
         str(getattr(args, "worker_reasoning_effort", None)),
-    ] + (["native"] if getattr(args, "worker_native_reasoning", False) else []))
+    ] + (["native"] if getattr(args, "worker_native_reasoning", False) else [])
+      + ([args.seed_cache_tag] if getattr(args, "seed_cache_tag", None) else []))
     return os.path.join(args.seed_cache_dir or os.path.join(args.save_dir, "seed_cache"), f"{key}.json")
 
 
@@ -943,8 +945,11 @@ def evaluate_forward_fn(args, forward_str):
         raise AssertionError(f"{func} is not callable")
     setattr(AgentSystem, "forward", func)
 
-    # set seed 0 for valid set; the first and last records are the few-shot examples
-    examples = load_drop(args.data_filename)[1:-1]
+    # set seed 0 for valid set; the stock file's first and last records are the few-shot
+    # examples. Split files built for later studies (dataset/drop_hard/) are used whole.
+    examples = load_drop(args.data_filename)
+    if os.path.realpath(args.data_filename) == os.path.realpath(STOCK_DROP_FILE):
+        examples = examples[1:-1]
     random.seed(args.shuffle_seed)
     random.shuffle(examples)
 
@@ -1011,8 +1016,7 @@ def evaluate_forward_fn(args, forward_str):
 def build_parser():
     """Exposed so the SLURM config layer's generated argument list can be checked offline."""
     parser = argparse.ArgumentParser()
-    parser.add_argument('--data_filename', type=str,
-                        default=os.path.join(_REPO_ROOT, "dataset", "drop_v0_dev.jsonl.gz"),
+    parser.add_argument('--data_filename', type=str, default=STOCK_DROP_FILE,
                         help="Anchored to the repo root; search.py is run from inside _drop/.")
     parser.add_argument('--valid_size', type=int, default=128)
     parser.add_argument('--test_size', type=int, default=800)
@@ -1095,6 +1099,8 @@ def build_parser():
     parser.add_argument('--seed_cache_dir', type=str, default=None,
                         help="Shared seed-fitness cache; default is per cell under --save_dir.")
     parser.add_argument('--require_seed_cache', action='store_true', default=False)
+    parser.add_argument('--seed_cache_tag', type=str, default=None,
+                        help="Extra seed-cache key: split identity for a non-stock --data_filename.")
     parser.add_argument('--seeds_only', action='store_true', default=False,
                         help="Evaluate the seed archive into the cache, then stop.")
     parser.add_argument('--deadline_epoch', type=float, default=None,

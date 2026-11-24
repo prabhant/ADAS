@@ -1037,6 +1037,22 @@ tables in findings_copilot.md.
   format-CoT 94.0% (best -0.2/-0.7); Haiku-for-Luna 90-94% in 3/4, Luna-for-Luna 75-81%
   (rarely writes the format instruction); batch K=3 no detectable loss, 2-3x faster;
   random 0/40 above best seed. Nothing committed.
+- 2026-11-24: designer x worker crossover (experimental_plan_copilot_crossover.md), on
+  branch designer-crossover in worktree ../ADAS-crossover (main merged with
+  copilot-experiments; results root symlinked to ADAS/experiments/results_copilot).
+  New: experiments/local/crossover_splits.py (DROP-hard pool, reference, audit, build;
+  ARC-hard v1 and relabelled v2), DROP --seed_cache_tag and split files used whole,
+  run_cell data paths and baseline_cell_prefix, gateway fails content-filtered empty
+  replies (HTTP 422, ledger error, counter). Offline suites green.
+  Wave 1 (03:46): DROP pool reference done (GPT-5.6 Luna format-CoT x2 on 7,772 unused
+  questions: mean F1 92.75%, 377 below 0.5, 1,124 below 1.0). Void: Copilot's content
+  filter withheld Claude worker replies (Haiku 100% of code calls on ARC-hard v1, 78% on
+  stock DROP; Sonnet calls hung), scored as empty answers; cells moved to _void_v1_*.
+  Sonnet as ARC worker dropped (6.6 credits/call). Spend 8,016 credits of 200,000
+  (campaign 21,553). BLOCKED: Copilot login expired ~14:18 ("Not authenticated").
+  NEXT after `copilot` /login: re-probe the filter (plan Amendment 1), then
+  `crossover_splits.py drop-audit` and `drop-build`, set seed_cache_tag in cpx_drophard,
+  then groups xover_screen, xover_search + xover_controls.
 
 ### 2026-11-09 - merge 33a9443 left conflict markers; fixed. batch15 prepared (reviewer controls)
 

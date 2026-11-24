@@ -17,6 +17,7 @@ jobs cannot:
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import http.server
 import json
@@ -685,6 +686,52 @@ def main() -> int:
           f"all {N_SEEDS} seeds scored on validation and test, exactly")
     check(stub.meta_calls == 0, "and no designer call")
     server.shutdown()
+
+    if DOMAIN == "drop":
+        print("\n=== S: a non-stock split file is used whole, and seed_cache_tag keys its cache ===")
+        import gzip
+        # Raw records of questions the stub knows, in file order: a different split of them.
+        known = {e["inputs"] for e in USED}
+        with gzip.open(os.path.join(ROOT, "dataset", "drop_v0_dev.jsonl.gz"), "rt") as handle:
+            rows = [r for r in map(json.loads, handle) if any(r["context"] in q for q in known)]
+        s_file = os.path.join(workdir, "drop_split.jsonl.gz")
+        with gzip.open(s_file, "wt") as handle:
+            handle.writelines(json.dumps(r) + "\n" for r in rows)
+        s_examples = load_drop(s_file)
+        random.seed(SEED)
+        random.shuffle(s_examples)
+        s_valid = [int(answered_correctly(e["inputs"])) for e in s_examples[:VALID]]
+        s_test = [int(answered_correctly(e["inputs"])) for e in s_examples[VALID:VALID + TEST]]
+        stub = Stub()
+        server = serve(stub)
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        s_dir, s_id, s_cache = os.path.join(workdir, "Split"), "e2eSplit", os.path.join(workdir, "Split_seeds")
+        check(run_search(url, s_dir, s_id, target=0,
+                         extra=["--seed_cache_dir", s_cache, "--data_filename", s_file,
+                                "--seed_cache_tag", "drophard-e2e-v1"]) == 0, "split-file run exit 0")
+        s_eval = load(os.path.join(s_dir, f"{s_id}_run_archive_evaluate.json"))
+        check(all(e.get("valid_per_question") == s_valid and e.get("test_per_question") == s_test
+                  for e in s_eval),
+              "every record of the file is in play: validation and test are its own shuffled halves")
+        check([os.path.basename(p) for p in glob.glob(os.path.join(s_cache, "*.json"))]
+              == ["stub-worker__drop__valid12__shuffle0__rep1__None__drophard-e2e-v1.json"],
+              "the tag is the last part of the seed-cache key")
+        server.shutdown()
+
+        sys.path.insert(0, ROOT)
+        from experiments.local import run_cell as rc  # noqa: E402
+        os.makedirs(os.path.join(workdir, "cpx_base_w"))
+        with open(os.path.join(workdir, "cpx_base_w", "cot_baseline.json"), "w") as handle:
+            json.dump({"domain": "drop", "worker_model": "w", "accuracy": 0.42}, handle)
+        cfg = {"id": "x", "domain": "drop", "worker": "w", "meta": "m", "valid_size": 12, "test_size": 12,
+               "baseline_cell_prefix": "cpx_base", "data_filename": "dataset/x.jsonl.gz",
+               "seed_cache_tag": "drophard-e2e-v1"}
+        registry = {"models": {"w": {"max_output_tokens": 64}, "m": {"meta_max_output_tokens": 64}}}
+        argv = rc.search_args(cfg, registry, {"worker": "u", "meta": "u"}, workdir)
+        check(argv[argv.index("--worker_cot_accuracy") + 1] == "0.42"
+              and argv[argv.index("--data_filename") + 1] == os.path.join(ROOT, "dataset", "x.jsonl.gz")
+              and argv[argv.index("--seed_cache_tag") + 1] == "drophard-e2e-v1",
+              "run_cell: the prefixed baseline cell, the split file under the repo root, and the tag")
 
     print("\n=== R: test_archive: seeds, controls and another cell's selection, test only ===")
     sys.path.insert(0, ROOT)

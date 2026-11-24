@@ -273,7 +273,13 @@ def classify_backend_error(exc: BaseException) -> Tuple[str, str]:
 
 
 HTTP_STATUS = {"overflow": 400, "schema": 400, "rate_limit": 429, "timeout": 504,
-               "transient": 502, "bad_request": 400, "forbidden": 403}
+               "transient": 502, "bad_request": 400, "forbidden": 403, "content_filter": 422}
+
+
+def withheld_by_filter(result: "TurnResult") -> bool:
+    """An empty reply whose last finish reason is the provider's content filter."""
+    finishes = [u.finish_reason for u in (result.usage or []) if u.finish_reason]
+    return bool(finishes) and finishes[-1] == "content_filter" and not (result.content or "").strip()
 
 
 @dataclass
@@ -752,7 +758,8 @@ class Gateway:
                  conversation_ttl: float = 7200.0, max_calls_per_minute: float = 0.0,
                  max_retry_wait: float = 0.0, rate_limit_backoff: float = 0.0,
                  pacer: Optional[SharedPacer] = None,
-                 families: Optional[Dict[str, str]] = None) -> None:
+                 families: Optional[Dict[str, str]] = None,
+                 content_filter_retries: int = 2) -> None:
         self.backend = backend
         self.ledger = ledger
         self.pricing = pricing
@@ -777,6 +784,10 @@ class Gateway:
         # per-gateway max_calls_per_minute still applies on top as a per-cell cap.
         self.pacer = pacer
         self.families = families or {}
+        # A reply the provider's content filter withheld arrives as an empty success
+        # (2026-11-24: most Claude worker replies on ARC and DROP). Retried a few times,
+        # then failed loudly, so it is never scored as the model's wrong answer.
+        self.content_filter_retries = content_filter_retries
         self._next_slot = 0.0
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self._semaphores: Dict[str, asyncio.Semaphore] = {}
@@ -785,7 +796,8 @@ class Gateway:
         self._halt_event: Optional[asyncio.Event] = None
         self._released = False
         self._warned_unpriced: set = set()
-        self.counters = {"fresh": 0, "continued": 0, "flattened": 0, "errors": 0, "held": 0}
+        self.counters = {"fresh": 0, "continued": 0, "flattened": 0, "errors": 0, "held": 0,
+                         "content_filtered": 0}
 
     # -- loop management -----------------------------------------------------
 
@@ -918,12 +930,26 @@ class Gateway:
 
         started = time.time()
         attempt = 0
+        filtered = 0
         while True:
             try:
                 await self._pace(model)
                 async with self._semaphore(port.role):
                     result, mode = await self._turn(port, model, system, turns, messages, schema,
                                                     effort, max_tokens, tag=request.get("user"))
+                if withheld_by_filter(result):
+                    self.counters["content_filtered"] += 1
+                    self._record(port, request, model, result, "error", started, effort, schema,
+                                 error="content_filter: the provider's content filter withheld the reply")
+                    reason = self.ledger.exhausted_reason()
+                    if reason:
+                        self.halt(reason)
+                        await self._hold()
+                    if filtered < self.content_filter_retries:
+                        filtered += 1
+                        continue
+                    raise GatewayError("content_filter", f"the provider's content filter withheld the "
+                                                         f"reply on {filtered + 1} attempts")
                 break
             except GatewayError:
                 raise

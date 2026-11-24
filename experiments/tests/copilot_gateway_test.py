@@ -327,6 +327,35 @@ def test_retries(check, workdir):
     finally:
         stop(gateway, servers)
 
+    print("\n=== replies withheld by the provider's content filter ===")
+    filtered = {"n": 0}
+
+    def withheld(handle, prompt, schema):
+        filtered["n"] += 1
+        event = usage(WORKER, 900, 0)
+        event.finish_reason = "content_filter"
+        if "always" in prompt or filtered["n"] == 1:
+            return TurnResult(content="", usage=[event])
+        return TurnResult(content='{"answer": "1"}', usage=[usage(WORKER)])
+
+    gateway, backend, servers, urls = start(withheld, workdir, "filtered")
+    try:
+        reply = client("worker", urls["worker"], WORKER).chat_json([{"role": "user", "content": "q"}])
+        check(reply == {"answer": "1"} and filtered["n"] == 2, "an empty filtered reply is retried, then served")
+        try:
+            client("worker", urls["worker"], WORKER).chat_json([{"role": "user", "content": "always"}])
+            failed = None
+        except Exception as exc:  # noqa: BLE001 - the HTTP error surfaces as the client's exception
+            failed = exc
+        lines = ledger_lines(gateway)
+        check(failed is not None and "content filter" in str(failed) and filtered["n"] == 5,
+              "a reply withheld on every attempt fails loudly instead of scoring as an empty answer")
+        check([l["error"] is not None and l["error"].startswith("content_filter") for l in lines]
+              == [True, False, True, True, True] and gateway.counters["content_filtered"] == 4,
+              "every withheld reply is a ledger error, and counted")
+    finally:
+        stop(gateway, servers)
+
 
 def test_holds(check, workdir):
     print("\n=== budget and authentication holds ===")

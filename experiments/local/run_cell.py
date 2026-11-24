@@ -180,11 +180,20 @@ def check_models(cfg: dict, registry: dict) -> None:
 # ---------------------------------------------------------------------------
 
 def find_cot_baseline(cfg: dict, results_root: str) -> Optional[float]:
-    """The validation CoT accuracy the informed designer is told, from this campaign only."""
+    """The validation CoT accuracy the informed designer is told, from this campaign only.
+
+    Cells on a split other than the domain's default name their baseline cells with
+    ``baseline_cell_prefix`` (the id is ``<prefix>_<worker>[_<effort>]``), so a search on
+    a hard split is never told the stock split's number.
+    """
     worker, domain = cfg["worker"], cfg["domain"]
     effort = cfg.get("worker_reasoning_effort")
-    cell_id = (f"cp3_effort_baseline_{domain}_{worker}_{effort}" if effort
-               else f"cp1_baseline_cot_{domain}_{worker}")
+    prefix = cfg.get("baseline_cell_prefix")
+    if prefix:
+        cell_id = f"{prefix}_{worker}" + (f"_{effort}" if effort else "")
+    else:
+        cell_id = (f"cp3_effort_baseline_{domain}_{worker}_{effort}" if effort
+                   else f"cp1_baseline_cot_{domain}_{worker}")
     path = os.path.join(results_root, cell_id, "cot_baseline.json")
     if not os.path.exists(path):
         return None
@@ -228,6 +237,10 @@ def search_args(cfg: dict, registry: dict, urls: Dict[str, str], results_root: s
         "--test_top_k", str(cfg.get("test_top_k", 0)),
         "--seed_cache_dir", os.path.join(results_root, "_seed_cache"),
     ]
+    # Split files other than the domain's default, relative to the repository root.
+    for key in ("data_filename", "val_data_path", "test_data_path"):
+        if cfg.get(key):
+            args += [f"--{key}", os.path.join(REPO_ROOT, cfg[key])]
     if cfg.get("meta"):
         meta_spec = models[cfg["meta"]]
         args += ["--model", cfg["meta"], "--meta_max_tokens",
