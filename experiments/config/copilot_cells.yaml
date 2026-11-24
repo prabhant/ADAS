@@ -657,3 +657,13 @@ cells:
     test_agents:
       selected_of: [cpx_a_claude-sonnet-5.5_for_gpt-6-luna_a, cpx_a_claude-sonnet-5.5_for_gpt-6-luna_b, cpx_a_claude-haiku-5.5_for_gpt-6-luna_a, cpx_a_claude-haiku-5.5_for_gpt-6-luna_b, cpx_a_gpt-6-luna_for_gpt-6-luna_a, cpx_a_gpt-6-luna_for_gpt-6-luna_b]
     after: "cpx_a_claude-sonnet-5.5_for_gpt-6-luna_a,cpx_a_claude-sonnet-5.5_for_gpt-6-luna_b,cpx_a_claude-haiku-5.5_for_gpt-6-luna_a,cpx_a_claude-haiku-5.5_for_gpt-6-luna_b,cpx_a_gpt-6-luna_for_gpt-6-luna_a,cpx_a_gpt-6-luna_for_gpt-6-luna_b"
+  # Amendment 3: each worker's seeds tested once on test; experiments/local/seed_share.py
+  # copies the results into every search of that worker before its test phase.
+  - {id: cpx_dseedtest_drophard_claude-sonnet-5.5, stage: cpx_dtest, group: xover_seedtest, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, max_workers: 128, max_concurrency: 128, max_credits: 6000,
+     test_agents: {seeds: [Chain-of-Thought, Self-Consistency with Chain-of-Thought, Self-Refine (Reflexion),
+                           LLM Debate, Step-back Abstraction, Quality-Diversity, Dynamic Assignment of Roles]}}
+  - {id: cpx_aseedtest_archard_gpt-6-luna, stage: cpx_atest, group: xover_seedtest, condition: test_archive,
+     meta: null, worker: gpt-6-luna, max_workers: 128, max_concurrency: 128, max_credits: 2000,
+     test_agents: {seeds: [Chain-of-Thought, Self-Consistency with Chain-of-Thought, Self-Refine (Reflexion),
+                           LLM Debate, Quality-Diversity]}}

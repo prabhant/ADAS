@@ -270,6 +270,30 @@ The DROP-hard label audit at mean F1 below 0.5 kept 174 of 377 candidates (73 in
 130 ambiguous). That is below the 300 minimum, so by the plan the threshold rises to
 mean F1 below 1.0, and the added candidates are audited the same way.
 
+## Amendment 3 (2026-11-25, 02:40, during the searches, before any test result was read)
+
+Every cell runs under one weighted account pace, and calls queue for about two minutes.
+Re-testing the same seeds on the same test questions in every search of a worker was
+about a third of the remaining work. From now on each worker's seeds are tested once on
+its test split, and the results are copied into the evaluation file of every search of
+that worker that has not started its test phase.
+
+* For GPT-6 Luna on DROP-hard, the donors are the first searches to test their seeds:
+  Luna self-design and random recombination.
+* For Claude Sonnet 5.5 on DROP-hard and GPT-6 Luna on ARC-hard v2, the donors are
+  dedicated cells, `cpx_dseedtest_drophard_claude-sonnet-5.5` and
+  `cpx_aseedtest_archard_gpt-6-luna`.
+
+The copying is done by `experiments/local/seed_share.py`. `evaluate()` matches results by
+archive position and skips positions that already have one, so a search then tests only
+its own designs. Copied entries are marked `seed_shared_from`.
+
+Selection and every comparison are unchanged. A selected design and the seeds it is
+compared with are still scored on the same test questions. Only the seeds' per-search
+re-run variation is lost, and the reference re-runs (CoT and the format control, twice per
+worker) still give the noise floor. Searches that had already started testing keep their
+own seed results.
+
 ## Budget
 
 | Item | Cap (credits) |
