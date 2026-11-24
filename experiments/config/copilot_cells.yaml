@@ -231,7 +231,7 @@ stage_defaults:
   cpx_drophard: &cpx_drophard
     domain: drop
     data_filename: dataset/drop_hard/drop_hard_v1.jsonl.gz
-    seed_cache_tag: drophard-PENDING-v1
+    seed_cache_tag: drophard-134db743-v1
     baseline_cell_prefix: cpx_baseline_cot_drophard
     valid_size: 128
     test_size: 300
@@ -267,7 +267,7 @@ stage_defaults:
   cpx_smoke_arc: {<<: *cpx_archard, n_generation: 2, valid_size: 4, n_repreat: 1, test_size: 0, max_attempts: 6,
                   debug_max: 3, search_only: true, allow_missing_baseline: true, max_credits: 150}
   # Screen (validation only), by the saturation rule.
-  cpx_dseeds: {<<: *cpx_drophard, n_generation: 0, test_size: 0, max_credits: 2500}
+  cpx_dseeds: {<<: *cpx_drophard, n_generation: 0, test_size: 0, max_credits: 3500}
   cpx_dbaseline: {<<: *cpx_drophard, n_generation: 0, test_size: 0, n_repreat: 5, max_credits: 800}
   # The format control on the validation questions: test slice [0, 128) is validation.
   cpx_dvalctrl: {<<: *cpx_drophard, n_generation: 0, valid_size: 0, test_size: 128, n_repreat: 5, max_credits: 800}
@@ -318,29 +318,29 @@ matrices:
   # Designer x worker crossover (experimental_plan_copilot_crossover.md): screen cells
   # (validation only) and the searches. Workers are literal, so no selection renders them.
   - {id: "cpx_dseeds_drophard_{worker}", stage: cpx_dseeds, group: xover_screen, condition: seed_eval,
-     meta: null, worker: [claude-haiku-5.5, claude-sonnet-5.5]}
+     meta: null, worker: [gpt-6-luna, claude-sonnet-5.5]}
   - {id: "cpx_baseline_cot_drophard_{worker}", stage: cpx_dbaseline, group: xover_screen, condition: solo_cot,
-     meta: null, worker: [claude-haiku-5.5, claude-sonnet-5.5]}
+     meta: null, worker: [gpt-6-luna, claude-sonnet-5.5]}
   - {id: "cpx_aseeds_archard_{worker}", stage: cpx_aseeds, group: xover_screen, condition: seed_eval,
-     meta: null, worker: [claude-haiku-5.5]}
+     meta: null, worker: [gpt-6-luna]}
   - {id: "cpx_actrl_archard_{worker}", stage: cpx_actrl, group: xover_screen, condition: seed_eval,
-     meta: null, worker: [claude-haiku-5.5]}
+     meta: null, worker: [gpt-6-luna]}
   - {id: "cpx_baseline_cot_archard_{worker}", stage: cpx_abaseline, group: xover_screen, condition: solo_cot,
-     meta: null, worker: [claude-haiku-5.5]}
-  # DROP-hard searches: three designers for Claude Haiku 5.5, two for Claude Sonnet 5.5,
-  # two replicates each.
-  - {id: "cpx_d_{meta}_for_claude-haiku-5.5_{seed}", stage: cpx_dsearch, group: xover_search,
-     meta: [claude-sonnet-5.5, gpt-6-luna, claude-haiku-5.5], worker: claude-haiku-5.5, seed: [a, b],
-     after: "cpx_baseline_cot_drophard_claude-haiku-5.5,cpx_dseeds_drophard_claude-haiku-5.5"}
+     meta: null, worker: [gpt-6-luna]}
+  # DROP-hard searches: three designers for GPT-6 Luna (Amendment 2: it replaces Claude
+  # Haiku 5.5 as the weaker worker), two for Claude Sonnet 5.5, two replicates each.
+  - {id: "cpx_d_{meta}_for_gpt-6-luna_{seed}", stage: cpx_dsearch, group: xover_search,
+     meta: [claude-sonnet-5.5, claude-haiku-5.5, gpt-6-luna], worker: gpt-6-luna, seed: [a, b],
+     after: "cpx_baseline_cot_drophard_gpt-6-luna,cpx_dseeds_drophard_gpt-6-luna"}
   - {id: "cpx_d_{meta}_for_claude-sonnet-5.5_{seed}", stage: cpx_dsearch, group: xover_search,
-     meta: [claude-haiku-5.5, claude-sonnet-5.5], worker: claude-sonnet-5.5, seed: [a, b], max_credits: 16000,
+     meta: [claude-haiku-5.5, claude-sonnet-5.5], worker: claude-sonnet-5.5, seed: [a, b], max_credits: 20000,
      after: "cpx_baseline_cot_drophard_claude-sonnet-5.5,cpx_dseeds_drophard_claude-sonnet-5.5"}
-  # ARC-hard searches: the designers for Claude Haiku 5.5. Claude Sonnet 5.5 as the ARC
-  # worker is dropped (Amendment 1: about 6.6 credits per call and calls that hang); its
+  # ARC-hard searches: the designers for GPT-6 Luna (Amendment 2). Claude Sonnet 5.5 as the
+  # ARC worker is dropped (Amendment 1: about 6.6 credits per call and calls that hang); its
   # cells stay in the grid, disabled.
-  - {id: "cpx_a_{meta}_for_claude-haiku-5.5_{seed}", stage: cpx_asearch, group: xover_search,
-     meta: [claude-sonnet-5.5, gpt-6-luna, claude-haiku-5.5], worker: claude-haiku-5.5, seed: [a, b],
-     after: "cpx_baseline_cot_archard_claude-haiku-5.5,cpx_aseeds_archard_claude-haiku-5.5"}
+  - {id: "cpx_a_{meta}_for_gpt-6-luna_{seed}", stage: cpx_asearch, group: xover_search,
+     meta: [claude-sonnet-5.5, claude-haiku-5.5, gpt-6-luna], worker: gpt-6-luna, seed: [a, b],
+     after: "cpx_baseline_cot_archard_gpt-6-luna,cpx_aseeds_archard_gpt-6-luna"}
   - {id: "cpx_a_{meta}_for_claude-sonnet-5.5_a", stage: cpx_asearch, group: xover_search,
      meta: [claude-haiku-5.5, claude-sonnet-5.5], worker: claude-sonnet-5.5, max_credits: 40000, enabled: false,
      after: "cpx_baseline_cot_archard_claude-sonnet-5.5,cpx_aseeds_archard_claude-sonnet-5.5"}
@@ -603,35 +603,41 @@ cells:
      meta: claude-sonnet-5.5, worker: claude-haiku-5.5}
   - {id: cpx_smoke_arc_claude-sonnet-5.5, stage: cpx_smoke_arc, group: xover_gate,
      meta: claude-sonnet-5.5, worker: claude-haiku-5.5}
+  # Amendment 1 re-probe: Claude Haiku 5.5 as designer and Claude Sonnet 5.5 as worker.
+  - {id: cpx_smoke_drop_claude-haiku-5.5_for_claude-sonnet-5.5, stage: cpx_smoke_drop, group: xover_gate,
+     meta: claude-haiku-5.5, worker: claude-sonnet-5.5, max_credits: 200}
+  # Is Claude Haiku 5.5 usable as a designer while its worker replies are filtered?
+  - {id: cpx_smoke_drop_claude-haiku-5.5_for_gpt-6-luna, stage: cpx_smoke_drop, group: xover_gate2,
+     meta: claude-haiku-5.5, worker: gpt-6-luna}
   # DROP-hard construction: the held-out reference on the whole pool, two passes.
   - {id: cpx_ref_drop_pool_gpt-5.6-luna, stage: cpx_ref_pool, group: xover_splits, condition: test_archive,
      meta: null, worker: gpt-5.6-luna, test_agents: {agents: [*format_cot_agent]}}
   # Screen: the DROP format control on the validation questions, 5 passes.
-  - {id: cpx_dvalctrl_drophard_claude-haiku-5.5, stage: cpx_dvalctrl, group: xover_screen, condition: test_archive,
-     meta: null, worker: claude-haiku-5.5, test_agents: {agents: [*format_cot_agent]}}
+  - {id: cpx_dvalctrl_drophard_gpt-6-luna, stage: cpx_dvalctrl, group: xover_screen, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: {agents: [*format_cot_agent]}}
   - {id: cpx_dvalctrl_drophard_claude-sonnet-5.5, stage: cpx_dvalctrl, group: xover_screen, condition: test_archive,
      meta: null, worker: claude-sonnet-5.5, test_agents: {agents: [*format_cot_agent]}}
   # Controls on test: CoT and the format controls, twice (the re-run noise floor).
-  - {id: cpx_dref_drophard_claude-haiku-5.5, stage: cpx_dtest, group: xover_controls, condition: test_archive,
-     meta: null, worker: claude-haiku-5.5, test_agents: *cot_and_format_control}
-  - {id: cpx_dref_drophard_claude-haiku-5.5_rerun, stage: cpx_dtest, group: xover_controls, condition: test_archive,
-     meta: null, worker: claude-haiku-5.5, test_agents: *cot_and_format_control}
+  - {id: cpx_dref_drophard_gpt-6-luna, stage: cpx_dtest, group: xover_controls, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: *cot_and_format_control}
+  - {id: cpx_dref_drophard_gpt-6-luna_rerun, stage: cpx_dtest, group: xover_controls, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: *cot_and_format_control}
   - {id: cpx_dref_drophard_claude-sonnet-5.5, stage: cpx_dtest, group: xover_controls, condition: test_archive,
      meta: null, worker: claude-sonnet-5.5, test_agents: *cot_and_format_control}
   - {id: cpx_dref_drophard_claude-sonnet-5.5_rerun, stage: cpx_dtest, group: xover_controls, condition: test_archive,
      meta: null, worker: claude-sonnet-5.5, test_agents: *cot_and_format_control}
-  - {id: cpx_aref_archard_claude-haiku-5.5, stage: cpx_atest, group: xover_controls, condition: test_archive,
-     meta: null, worker: claude-haiku-5.5, test_agents: *arc_references}
-  - {id: cpx_aref_archard_claude-haiku-5.5_rerun, stage: cpx_atest, group: xover_controls, condition: test_archive,
-     meta: null, worker: claude-haiku-5.5, test_agents: *arc_references}
+  - {id: cpx_aref_archard_gpt-6-luna, stage: cpx_atest, group: xover_controls, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: *arc_references}
+  - {id: cpx_aref_archard_gpt-6-luna_rerun, stage: cpx_atest, group: xover_controls, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: *arc_references}
   - {id: cpx_aref_archard_claude-sonnet-5.5, stage: cpx_atest, group: xover_controls, condition: test_archive,
      meta: null, worker: claude-sonnet-5.5, test_agents: *arc_references, enabled: false}
   - {id: cpx_aref_archard_claude-sonnet-5.5_rerun, stage: cpx_atest, group: xover_controls, condition: test_archive,
      meta: null, worker: claude-sonnet-5.5, test_agents: *arc_references, enabled: false}
-  # Random recombination of the seeds, no designer, Haiku worker, 15 designs.
-  - {id: cpx_drandom_drophard_claude-haiku-5.5, stage: cpx_dsearch, group: xover_controls,
-     condition: random_recombination, meta: null, worker: claude-haiku-5.5,
-     after: cpx_dseeds_drophard_claude-haiku-5.5}
-  - {id: cpx_arandom_archard_claude-haiku-5.5, stage: cpx_asearch, group: xover_controls,
-     condition: random_recombination, meta: null, worker: claude-haiku-5.5,
-     after: cpx_aseeds_archard_claude-haiku-5.5}
+  # Random recombination of the seeds, no designer, GPT-6 Luna worker, 15 designs.
+  - {id: cpx_drandom_drophard_gpt-6-luna, stage: cpx_dsearch, group: xover_controls,
+     condition: random_recombination, meta: null, worker: gpt-6-luna,
+     after: cpx_dseeds_drophard_gpt-6-luna}
+  - {id: cpx_arandom_archard_gpt-6-luna, stage: cpx_asearch, group: xover_controls,
+     condition: random_recombination, meta: null, worker: gpt-6-luna,
+     after: cpx_aseeds_archard_gpt-6-luna}

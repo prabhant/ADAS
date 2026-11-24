@@ -213,6 +213,63 @@ designers on one design call each.
 * If a Claude designer's replies are withheld on more than 5% of design calls, that
   designer is replaced by the other family's model of the same tier.
 
+## Amendment 2 (2026-11-24 evening, before any screen or search on the final splits)
+
+### Re-probe results
+
+The login was renewed at about 19:25 and the Amendment 1 re-probe ran.
+
+* Claude Haiku 5.5 as a worker is unusable. Copilot withholds its reply whenever the
+  request asks for JSON output. That holds for the stock ADAS format block, a softened
+  rewording, the same fields sent as a strict `json_schema`, and a JSON request in the
+  user turn. It held on ARC-hard v2, on the old ADAS ARC split that Haiku answered on
+  2026-11-03, and on DROP: 100% of probe calls. The same tasks asked without a JSON
+  request are answered. The runtime returns a placeholder ("The model returned no content
+  because the response was blocked by content filtering.") with zero output tokens. The
+  gateway's first check (empty content) missed this, which is why the first re-probe read
+  0% while the ARC v2 screen scored exactly 0. The check now also treats a filtered reply
+  with no output tokens as withheld.
+* Claude Haiku 5.5 as a designer works: 6 of 6 design calls in a smoke search answered,
+  through the designer's schema path, with no filtering.
+* Claude Sonnet 5.5 passes as a worker and as a designer. When the first, filtered
+  `claude-sonnet-5` call fails, the runtime answers with `claude-sonnet-5.5`, and both calls
+  are billed. It cost about 0.65 credits per DROP call.
+* ARC-hard v2's relabelling turned out not to matter for the filter, which reacts to the
+  prompt and not the grids. v2 is kept because it also limits memorisation of the public
+  tasks, and it was registered before any v2 result.
+
+### Changes
+
+By Amendment 1's rule, GPT-6 Luna replaces Claude Haiku 5.5 as the weaker worker on both
+datasets. Haiku stays a designer; Sonnet stays the DROP worker.
+
+| Designer | Worker | DROP-hard | ARC-hard v2 |
+|----------|--------|-----------|-------------|
+| Claude Sonnet 5.5 | GPT-6 Luna | a, b | a, b |
+| Claude Haiku 5.5 | GPT-6 Luna | a, b | a, b |
+| GPT-6 Luna (self) | GPT-6 Luna | a, b | a, b |
+| Claude Haiku 5.5 | Claude Sonnet 5.5 | a, b | - |
+| Claude Sonnet 5.5 (self) | Claude Sonnet 5.5 | a, b | - |
+
+The user's three questions map onto these cells as follows:
+
+* A stronger designer for a weaker worker: Sonnet for Luna, against Luna for itself and
+  Haiku for Luna.
+* A weaker designer for a stronger worker: Haiku for Sonnet, against Sonnet for itself.
+* Luna designing for Haiku becomes Luna designing for itself. A lightweight designer of
+  the other family is still covered, by Haiku for Luna.
+
+The crossover on DROP is designer (Haiku, Sonnet) × worker (Luna, Sonnet). It is
+reported as the designer effect, the worker effect, and their interaction (the designer
+effect on Sonnet minus that on Luna). The self-design contrast no longer applies, because
+neither Haiku cell is a self-design cell. Controls (references twice, random
+recombination) move to the Luna worker. The voided Haiku v2 screen cells are kept aside as
+`_void_v2_<cell>`.
+
+The DROP-hard label audit at mean F1 below 0.5 kept 174 of 377 candidates (73 incorrect,
+130 ambiguous). That is below the 300 minimum, so by the plan the threshold rises to
+mean F1 below 1.0, and the added candidates are audited the same way.
+
 ## Budget
 
 | Item | Cap (credits) |

@@ -277,9 +277,15 @@ HTTP_STATUS = {"overflow": 400, "schema": 400, "rate_limit": 429, "timeout": 504
 
 
 def withheld_by_filter(result: "TurnResult") -> bool:
-    """An empty reply whose last finish reason is the provider's content filter."""
-    finishes = [u.finish_reason for u in (result.usage or []) if u.finish_reason]
-    return bool(finishes) and finishes[-1] == "content_filter" and not (result.content or "").strip()
+    """A reply the provider's content filter withheld: its last finish reason is the filter's
+    and no output token was produced. The runtime fills the content with a placeholder ("The
+    model returned no content because the response was blocked by content filtering."), so an
+    empty content is not required."""
+    usage = result.usage or []
+    finishes = [u.finish_reason for u in usage if u.finish_reason]
+    if not finishes or finishes[-1] != "content_filter":
+        return False
+    return not (result.content or "").strip() or sum(u.output_tokens for u in usage) == 0
 
 
 @dataclass

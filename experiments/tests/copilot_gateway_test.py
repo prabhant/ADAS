@@ -335,7 +335,9 @@ def test_retries(check, workdir):
         event = usage(WORKER, 900, 0)
         event.finish_reason = "content_filter"
         if "always" in prompt or filtered["n"] == 1:
-            return TurnResult(content="", usage=[event])
+            # What the runtime returns: a placeholder in place of the withheld reply.
+            return TurnResult(content="The model returned no content because the response was blocked "
+                                      "by content filtering.", usage=[event])
         return TurnResult(content='{"answer": "1"}', usage=[usage(WORKER)])
 
     gateway, backend, servers, urls = start(withheld, workdir, "filtered")
