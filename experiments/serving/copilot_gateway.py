@@ -378,9 +378,13 @@ class SharedPacer:
     so ``all`` is the group that matters; per-model rates can sit below it.
     """
 
-    def __init__(self, directory: str, rates: Dict[str, float]) -> None:
+    def __init__(self, directory: str, rates: Dict[str, float],
+                 weights: Optional[Dict[str, float]] = None) -> None:
         self.directory = directory
         self.rates = {g: r for g, r in rates.items() if r and r > 0}
+        # Account-budget units per call of a model (default 1): a Claude Sonnet 5.5 call
+        # weighs on the account limit like about three GPT-6 Luna calls (2026-11-24).
+        self.weights = {m: w for m, w in (weights or {}).items() if w and w > 0}
         os.makedirs(directory, exist_ok=True)
 
     def group_for(self, model: str, families: Dict[str, str]) -> Optional[str]:
@@ -392,8 +396,21 @@ class SharedPacer:
             return family
         return ACCOUNT_GROUP if ACCOUNT_GROUP in self.rates else None
 
-    def reserve(self, group: Optional[str]) -> float:
-        """Claim the next start slot of ``group``; returns the seconds to wait."""
+    def groups_for(self, model: str, families: Dict[str, str]) -> List[str]:
+        """Every group a call draws from: its own (or its family's), and ``all`` as well.
+
+        The account limit counts every model (2026-11-24: GPT-6 Luna at ~400 calls/min
+        rate-limited Claude Sonnet 5.5 paced in its own group), so a model with its own,
+        lower rate still spends from the account-wide budget.
+        """
+        own = self.group_for(model, families)
+        groups = [own] if own else []
+        if ACCOUNT_GROUP in self.rates and own != ACCOUNT_GROUP:
+            groups.append(ACCOUNT_GROUP)
+        return groups
+
+    def reserve(self, group: Optional[str], weight: float = 1.0) -> float:
+        """Claim the next start slot of ``group`` (``weight`` slots wide); returns the seconds to wait."""
         rate = self.rates.get(group or "")
         if not rate:
             return 0.0
@@ -410,7 +427,7 @@ class SharedPacer:
                 start = max(now, next_slot)
                 handle.seek(0)
                 handle.truncate()
-                handle.write(repr(start + 60.0 / rate))
+                handle.write(repr(start + weight * 60.0 / rate))
                 handle.flush()
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
@@ -876,7 +893,9 @@ class Gateway:
             if start > now:
                 await asyncio.sleep(start - now)
         if self.pacer is not None and model:
-            wait = self.pacer.reserve(self.pacer.group_for(model, self.families))
+            weight = self.pacer.weights.get(model, 1.0)
+            wait = max([self.pacer.reserve(g, weight if g == ACCOUNT_GROUP else 1.0)
+                        for g in self.pacer.groups_for(model, self.families)] or [0.0])
             if wait > 0:
                 await asyncio.sleep(wait)
 
@@ -1220,6 +1239,9 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pace_rates", default="",
                         help="calls/min per pace group, e.g. 'openai=600,anthropic=350'; a group is a "
                              "model id or its family in --pricing")
+    parser.add_argument("--pace_weights", default="",
+                        help="slots of the account-wide `all` group per call, by model, e.g. "
+                             "'claude-sonnet-5.5=3' (default 1)")
     parser.add_argument("--max_retries", type=int, default=5)
     parser.add_argument("--rate_limit_backoff", type=float, default=30.0,
                         help="minimum wait after a rate-limit error (rate-limited attempts are billed)")
@@ -1269,7 +1291,7 @@ def run(args: argparse.Namespace, backend: Optional[Backend] = None) -> int:
     pacer = None
     rates = parse_rates(args.pace_rates)
     if args.pace_dir and rates:
-        pacer = SharedPacer(args.pace_dir, rates)
+        pacer = SharedPacer(args.pace_dir, rates, parse_rates(args.pace_weights))
     gateway = Gateway(backend, ledger, load_pricing(args.pricing), cell=args.cell,
                       request_timeout=args.request_timeout, max_concurrency=args.max_concurrency,
                       max_retries=args.max_retries, halt_file=args.halt_file,

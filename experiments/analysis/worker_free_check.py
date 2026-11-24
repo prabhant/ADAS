@@ -136,7 +136,7 @@ def check_cell(cell: str, args) -> dict:
         "--valid_size", str(args.valid_size), "--test_size", str(args.test_size),
         "--n_repreat", str(args.n_repreat), "--shuffle_seed", "0",
         "--max_workers", str(args.max_workers), "--test_timeout", str(args.test_timeout),
-        "--request_timeout", "60", "--evaluate_only",
+        "--request_timeout", "60", "--evaluate_only", *args.search_args,
     ]
     env = dict(os.environ, PYTHONPATH=ROOT, OPENAI_API_KEY="local-vllm")
     started = time.time()
@@ -227,6 +227,8 @@ def main() -> int:
     parser.add_argument("--max_workers", type=int, default=64)
     parser.add_argument("--test_timeout", type=float, default=1800)
     parser.add_argument("--fresh", action="store_true", help="Discard earlier worker-free results.")
+    parser.add_argument("--search_args", nargs=argparse.REMAINDER, default=[],
+                        help="Passed on to search.py last, e.g. --data_filename for a non-stock split.")
     args = parser.parse_args()
     for cell in args.cells:
         print_report(check_cell(cell, args))

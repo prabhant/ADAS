@@ -237,7 +237,10 @@ stage_defaults:
     test_size: 300
     n_repreat: 1
     max_calls_per_minute: 0
-    pace_rates: &cpx_pace {all: 450, claude-sonnet-5.5: 100}
+    # Claude Sonnet 5.5 also spends from `all`, three slots per call (Amendment 2), so it
+    # speeds up when the GPT-6 Luna cells are idle and the account stays under its limit.
+    pace_rates: &cpx_pace {all: 340, claude-sonnet-5.5: 110}
+    pace_weights: &cpx_weights {claude-sonnet-5.5: 3}
     sandbox_timeout: 14400
   # ARC-hard v2: the v1 tasks, each under a fixed colour permutation and dihedral
   # transform. On v1 (the public grids) Copilot's filter withheld every code-writing Claude
@@ -255,6 +258,7 @@ stage_defaults:
     max_concurrency: 64
     max_calls_per_minute: 0
     pace_rates: *cpx_pace
+    pace_weights: *cpx_weights
     sandbox_timeout: 14400
   # Split construction: the held-out reference (GPT-5.6 Luna, format-CoT) on the whole
   # DROP pool, twice. valid_size 0 makes the search's test slice the entire shuffled pool.
@@ -263,7 +267,7 @@ stage_defaults:
                  max_credits: 600}
   cpx_smoke_drop: {domain: drop, n_generation: 2, valid_size: 8, test_size: 0, n_repreat: 1, max_attempts: 6,
                    debug_max: 3, search_only: true, allow_missing_baseline: true, max_calls_per_minute: 0,
-                   pace_rates: *cpx_pace, max_credits: 80}
+                   pace_rates: *cpx_pace, pace_weights: *cpx_weights, max_credits: 80}
   cpx_smoke_arc: {<<: *cpx_archard, n_generation: 2, valid_size: 4, n_repreat: 1, test_size: 0, max_attempts: 6,
                   debug_max: 3, search_only: true, allow_missing_baseline: true, max_credits: 150}
   # Screen (validation only), by the saturation rule.
@@ -641,3 +645,15 @@ cells:
   - {id: cpx_arandom_archard_gpt-6-luna, stage: cpx_asearch, group: xover_controls,
      condition: random_recombination, meta: null, worker: gpt-6-luna,
      after: cpx_aseeds_archard_gpt-6-luna}
+  # Attribution: every ARC search's selected design with the worker disabled (no credits).
+  - id: cpx_aattrib_archard_gpt-6-luna
+    stage: cpx_atest
+    group: xover_attrib
+    condition: test_archive
+    meta: null
+    worker: gpt-6-luna
+    worker_disabled: true
+    max_credits: 5
+    test_agents:
+      selected_of: [cpx_a_claude-sonnet-5.5_for_gpt-6-luna_a, cpx_a_claude-sonnet-5.5_for_gpt-6-luna_b, cpx_a_claude-haiku-5.5_for_gpt-6-luna_a, cpx_a_claude-haiku-5.5_for_gpt-6-luna_b, cpx_a_gpt-6-luna_for_gpt-6-luna_a, cpx_a_gpt-6-luna_for_gpt-6-luna_b]
+    after: "cpx_a_claude-sonnet-5.5_for_gpt-6-luna_a,cpx_a_claude-sonnet-5.5_for_gpt-6-luna_b,cpx_a_claude-haiku-5.5_for_gpt-6-luna_a,cpx_a_claude-haiku-5.5_for_gpt-6-luna_b,cpx_a_gpt-6-luna_for_gpt-6-luna_a,cpx_a_gpt-6-luna_for_gpt-6-luna_b"

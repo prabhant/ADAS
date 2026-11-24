@@ -455,6 +455,9 @@ def gateway_command(cfg: dict, results_root: str, global_max_credits: Optional[f
         # One slot file per pace group under the results root, shared by every cell.
         command += ["--pace_dir", os.path.join(results_root, PACE_DIR_NAME),
                     "--pace_rates", ",".join(f"{group}={rate}" for group, rate in rates.items())]
+        weights = cfg.get("pace_weights") or {}
+        if weights:
+            command += ["--pace_weights", ",".join(f"{model}={w}" for model, w in weights.items())]
     if honor_max_tokens:
         command.append("--honor_max_tokens")
     command += ["--client_mode", client_mode]

@@ -519,6 +519,13 @@ def test_shared_pacing(check, workdir):
     check(SharedPacer(pace_dir, {"all": 500}).group_for("other", families) == "all"
           and SharedPacer(pace_dir, {"all": 500, "fam_b": 50}).group_for(META, families) == "fam_b",
           "unlisted models fall back to the account-wide `all` group")
+    check(SharedPacer(pace_dir, {"all": 500, WORKER: 50}).groups_for(WORKER, families) == [WORKER, "all"]
+          and SharedPacer(pace_dir, {"all": 500}).groups_for(WORKER, families) == ["all"]
+          and pacer.groups_for(WORKER, families) == ["fam_a"],
+          "a model with its own rate also draws from `all`, once")
+    weighted = SharedPacer(os.path.join(workdir, "pace_w"), {"all": 600}, {WORKER: 3})
+    first, second = weighted.reserve("all", 3), weighted.reserve("all", 1)
+    check(first == 0.0 and 0.25 < second <= 0.3, f"a weight-3 call holds three slots (next wait {second:.3f} s)")
     check(parse_rates("openai=600, anthropic=350,bad=0") == {"openai": 600.0, "anthropic": 350.0},
           "pace rates parse; zero rates are dropped")
     one = start(instant, workdir, "shared1", pacer=SharedPacer(pace_dir, {"fam_a": 600, "fam_b": 600}),
