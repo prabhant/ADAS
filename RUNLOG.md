@@ -1053,6 +1053,19 @@ tables in findings_copilot.md.
   NEXT after `copilot` /login: re-probe the filter (plan Amendment 1), then
   `crossover_splits.py drop-audit` and `drop-build`, set seed_cache_tag in cpx_drophard,
   then groups xover_screen, xover_search + xover_controls.
+- 2026-11-24/25: crossover running (plan Amendments 2 and 3). Copilot withholds every
+  Claude Haiku 5.5 reply that asks for JSON (worker unusable; designer fine), so GPT-6 Luna
+  is the weaker worker; Sonnet worker on DROP only. DROP-hard v1 built (GPT-6.1 Sol audit
+  at mean F1 < 1.0: 807 of 1,124 kept; 428 sampled, tag drophard-134db743-v1). Screen:
+  DROP-hard Luna CoT 56.9%, best fixed 68.8% (format-CoT); Sonnet CoT 68.7%, best 74.5%;
+  ARC-hard v2 Luna CoT 65.0%, best 83.3% (Self-Refine): all unsaturated. Gateway: filtered
+  replies (placeholder text, 0 output tokens) fail with 422; pacer also spends from `all`
+  with weights (Sonnet 3), rates all=340, claude-sonnet-5.5=110. seed_share.py copies each
+  worker's seed test results into searches not yet testing. 2026-11-25 ~14:00-17:30: an
+  outage (transient errors), then "400 model is not supported" halted the Sonnet cells;
+  run_sonnet_resume.sh (in _xover_logs) resumes them. Drivers: drop_luna_search.log,
+  arc_luna_search.log, sonnet_resume.log, seed_share.log under results_copilot/_xover_logs.
+  Report: experiments/local/crossover_report.py report.
 
 ### 2026-11-09 - merge 33a9443 left conflict markers; fixed. batch15 prepared (reviewer controls)
 
