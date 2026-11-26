@@ -1066,6 +1066,15 @@ tables in findings_copilot.md.
   run_sonnet_resume.sh (in _xover_logs) resumes them. Drivers: drop_luna_search.log,
   arc_luna_search.log, sonnet_resume.log, seed_share.log under results_copilot/_xover_logs.
   Report: experiments/local/crossover_report.py report.
+- 2026-11-26: crossover complete. The last ARC-hard searches ended at 16:51; the
+  worker-disabled attribution cell (cpx_aattrib_archard_gpt-6-luna, 0 credits) scored 0 of
+  142 for all six selected designs. ARC-hard v2 test (control 71.8%): Sonnet for Luna
+  90.8/86.6%, Haiku for Luna 83.8/84.5%, Luna for Luna 92.3/83.1%, random 81.7%; Sonnet
+  minus Haiku +4.6 [+0.7, +8.8], Sonnet minus Luna +1.1 [-2.1, +4.2]. DROP-hard unchanged
+  (2x2 designer +3.3, worker +8.2, interaction +4.7). Study ledgers: 93,424 credits
+  (85,490 reported cells, 7,621 void, 313 probes/audit), campaign 106,961. Findings:
+  findings_copilot_crossover.md; report and screen under
+  results_copilot/_analysis/crossover/.
 
 ### 2026-11-09 - merge 33a9443 left conflict markers; fixed. batch15 prepared (reviewer controls)
 

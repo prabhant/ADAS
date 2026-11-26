@@ -211,10 +211,13 @@ def summarize(cell: Cell, refs: dict, n_tasks: Optional[int]) -> dict:
         return out
     best_seed = max(seeds, key=seeds.get) if seeds else None
     best_seed_vec = units(cell.test_vector(name=best_seed), n_tasks) if best_seed else None
-    res = cell.resource(index)
+    # Cost on test: credits and worker calls per scored question (ARC: per task run).
+    tested = cell.evaluated[index] if index < len(cell.evaluated) else {}
+    res = tested.get("test_resource") or {}
+    n_runs = len(tested.get("test_per_question") or []) or 1
     out.update(selected_test=mean(vec), best_seed=best_seed, best_seed_test=mean(best_seed_vec),
-               calls_per_question=res.get("calls_per_question"),
-               credits_per_question=res.get("credits_per_question"),
+               calls_per_question=res["n_calls"] / n_runs if "n_calls" in res else None,
+               credits_per_question=res["credits"] / n_runs if "credits" in res else None,
                vs_best_seed=delta(vec, best_seed_vec), vs_sc=delta(vec, units(cell.test_vector(name=SC), n_tasks)),
                vs_control=delta(vec, refs.get("control")))
     out["_vector"] = vec
