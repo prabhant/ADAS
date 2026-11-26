@@ -169,6 +169,10 @@ def test_helpers(check):
           == "overflow", "overflow classified")
     kind, message = classify_backend_error(Exception("context window exceeded"))
     check("maximum context length" in message, "overflow message carries RoleClient's marker")
+    check(classify_backend_error(Exception(
+        "Session error: Execution failed: Request exceeds the model's prompt budget after reserving "
+        "output (289012 tokens; limit 272000)."))[0] == "overflow",
+          "Copilot's prompt-budget refusal is an overflow, not retried (2026-11-26)")
     check(classify_backend_error(Exception("HTTP 429 Too Many Requests"))[0] == "rate_limit", "429")
     check(classify_backend_error(Exception("Not authenticated. Please authenticate first."))[0] == "fatal",
           "auth failure is fatal")

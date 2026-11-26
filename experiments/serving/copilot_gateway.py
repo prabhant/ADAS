@@ -84,7 +84,7 @@ STRUCTURED_OUTPUT_MESSAGE = "structured output is not supported for this request
 _OVERFLOW_HINTS = (
     "context length", "context window", "maximum context", "prompt is too long",
     "input is too long", "too many tokens", "token limit", "exceeds the limit",
-    "max_prompt_tokens", "request too large",
+    "max_prompt_tokens", "request too large", "prompt budget",
 )
 _RATE_HINTS = ("rate limit", "rate_limit", "too many requests", "throttl")
 _SCHEMA_HINTS = ("response_format", "json_schema", "structured output", "responseformat",
