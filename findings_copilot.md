@@ -39,6 +39,9 @@ in `_probes/`, analysis reports in `_analysis/phase2` and `_analysis/phase3`). S
 table: `python experiments/local/screen_report.py`. Search-cell panel tables:
 `python experiments/local/analyze_copilot.py <cells...> --domain drop --name <name>`.
 
+The pre-registered replication with GPT-6 Luna as the worker (two designers, sequential
+and batch search) is reported in [findings_copilot_luna.md](findings_copilot_luna.md).
+
 ## Phase 0: what a Copilot call is and costs
 
 ### Account and models

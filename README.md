@@ -135,7 +135,8 @@ the lid open: the runner holds `caffeinate -s`, which prevents idle sleep only o
 AC, and closing the lid still sleeps the machine. To stop a cell, press Ctrl+C (or
 send SIGINT or SIGTERM), which also stops its gateway and search; `--max_calls_per_minute N`
 overrides the cell's pace on the next run. Results are in
-[findings_copilot.md](findings_copilot.md).
+[findings_copilot.md](findings_copilot.md), and for the GPT-6 Luna replication in
+[findings_copilot_luna.md](findings_copilot_luna.md).
 
 To run several cells at once, use the parallel driver. Cells wait for the cells in
 their `after:` list, and every gateway draws call starts from one account-wide pace
