@@ -57,6 +57,7 @@ def _load_stub_module(domain="mgsm"):
 
 E2E = _load_stub_module()
 _DROP_STUB = None
+_ARC_STUB = None
 
 
 def drop_stub_module():
@@ -64,6 +65,13 @@ def drop_stub_module():
     if _DROP_STUB is None:
         _DROP_STUB = _load_stub_module("drop")
     return _DROP_STUB
+
+
+def arc_stub_module():
+    global _ARC_STUB
+    if _ARC_STUB is None:
+        _ARC_STUB = _load_stub_module("arc")
+    return _ARC_STUB
 
 
 class StubBackend(Backend):
@@ -123,8 +131,23 @@ class DropStubBackend(StubBackend):
         return TurnResult(content=content, reasoning=reasoning, usage=[usage])
 
 
+class ArcStubBackend(DropStubBackend):
+    """ARC grids and transform code, with one designer chain per session."""
+
+    def __init__(self):
+        self.stub = arc_stub_module().Stub()
+        self.lock = threading.Lock()
+        self.sessions = 0
+
+
 def expected_vectors(module=None):
     module = module or E2E
+    if module.DOMAIN == "arc":
+        # ADAS's fixed ARC splits, never shuffled.
+        valid = module.arc_records("sampled_arc_val_data.pkl")[:VALID]
+        test = module.arc_records("sampled_arc_test_data.pkl")[:TEST]
+        return ([int(module.answered_correctly(e["inputs"])) for e in valid],
+                [int(module.answered_correctly(e["inputs"])) for e in test])
     examples = module.load_examples()
     module.random.seed(0)
     module.random.shuffle(examples)
@@ -139,12 +162,15 @@ def grid(max_credits_halt):
     return {
         "global_max_credits": 1000,
         "selection": {"worker": "gpt-6-luna", "source": "e2e_smoke"},
+        "selection_arc": {"worker": "gpt-6-luna"},
         "common": {"shuffle_seed": 0, "max_workers": 4, "max_concurrency": 8, "informed_meta": True,
                    "request_timeout": 60, "max_credits": 100},
         "domains": {"mgsm": {"valid_size": 128, "test_size": 800, "n_repreat": 1}},
         "stage_defaults": {"e2e": small,
                            "e2e_drop": dict(small, domain="drop", max_concurrency=16,
-                                            pace_rates={"openai": 6000, "anthropic": 6000})},
+                                            pace_rates={"openai": 6000, "anthropic": 6000}),
+                           "e2e_arc": dict(small, domain="arc", max_concurrency=16, seed_cache_tag="e2etag",
+                                           selection_key="selection_arc")},
         "cells": [
             {"id": "e2e_smoke", "stage": "e2e", "meta": "claude-haiku-5.5", "worker": "claude-haiku-5.5",
              "n_generation": 2},
@@ -159,6 +185,20 @@ def grid(max_credits_halt):
             {"id": "e2e_templated_{effort_worker}", "stage": "e2e", "meta": None, "worker": "{effort_worker}"},
             {"id": "e2e_batch", "stage": "e2e_drop", "meta": "claude-haiku-5.5", "worker": "gpt-6-luna",
              "n_generation": 3, "proposals_per_round": 2},
+            {"id": "e2e_arc_seeds_{worker}", "stage": "e2e_arc", "condition": "seed_eval", "meta": None,
+             "worker": "{worker}", "n_generation": 0, "test_size": 0},
+            {"id": "e2e_arc_ctrl", "stage": "e2e_arc", "condition": "seed_eval", "meta": None,
+             "worker": "gpt-6-luna", "n_generation": 0, "test_size": 0,
+             "init_agents": {"controls": ["Direct-Grid CoT", "Bare Direct Grid", "Format-Explicit Code CoT"]}},
+            {"id": "e2e_arc_batch_{worker}", "stage": "e2e_arc", "meta": "claude-haiku-5.5", "worker": "{worker}",
+             "n_generation": 3, "proposals_per_round": 2, "require_seed_cache": True, "test_top_k": 1},
+            {"id": "e2e_arc_attrib", "stage": "e2e_arc", "condition": "test_archive", "meta": None,
+             "worker": "{worker}", "worker_disabled": True,
+             "test_agents": {"selected_of": ["e2e_arc_batch_{worker}"]}},
+            {"id": "e2e_arc_transfer", "stage": "e2e_arc", "condition": "test_archive", "meta": None,
+             "worker": "claude-haiku-5.5",
+             "test_agents": {"best_of": [["e2e_arc_batch_{worker}"], ["e2e_arc_batch_{worker}"]],
+                             "controls": ["Direct-Grid CoT"]}},
             {"id": "e2e_par_first", "stage": "e2e", "group": "e2e_par", "condition": "test_archive",
              "meta": None, "worker": "gpt-6-luna", "test_agents": {"seeds": ["Chain-of-Thought"]}},
             {"id": "e2e_par_second", "stage": "e2e", "group": "e2e_par", "condition": "test_archive",
@@ -306,6 +346,56 @@ def main() -> int:
           and os.path.exists(os.path.join(results_root, "_pace", "anthropic.slot")),
           "the gateway draws from the shared pace files")
     check(os.path.exists(os.path.join(results_root, "e2e_batch", ".cell_done.json")), "done marker written")
+
+    print("\n=== ARC through the gateway: seeds, controls, batch search, attribution, transfer ===")
+    arc = arc_stub_module()
+    arc_valid, arc_test = expected_vectors(arc)
+    proc = run_cell(cells_path, results_root, "e2e_arc_seeds_gpt-6-luna", backend="ArcStubBackend")
+    cache_dir = os.path.join(results_root, "_seed_cache")
+    caches = sorted(f for f in os.listdir(cache_dir) if f.startswith("gpt-6-luna__arc__")) \
+        if os.path.isdir(cache_dir) else []
+    cache = load(os.path.join(cache_dir, caches[0])) if caches else {}
+    check(proc.returncode == 0 and len(caches) == 1 and caches[0].endswith("__e2etag.json")
+          and len(cache) == 5 and all(v["valid_per_question"] == arc_valid for v in cache.values()),
+          f"the five ARC seeds score the ground truth into a tagged shared cache (got {caches})")
+    check(all(len(v.get("valid_worker_calls_per_question") or []) == VALID for v in cache.values()),
+          "seed caches carry worker calls per run")
+    proc = run_cell(cells_path, results_root, "e2e_arc_ctrl", backend="ArcStubBackend")
+    ctrl = load(os.path.join(results_root, "e2e_arc_ctrl", "e2e_arc_ctrl_run_archive.json")) \
+        if proc.returncode == 0 else []
+    check([e["name"] for e in ctrl] == ["Direct-Grid CoT", "Bare Direct Grid", "Format-Explicit Code CoT"]
+          and all(e["valid_per_question"] == arc_valid for e in ctrl),
+          "the controls are evaluated on validation like seeds")
+    check(sorted(load(os.path.join(cache_dir, caches[0]))) == sorted(cache) if caches else False,
+          "the controls never enter the shared seed cache")
+    proc = run_cell(cells_path, results_root, "e2e_arc_batch_gpt-6-luna", backend="ArcStubBackend")
+    batch_dir = os.path.join(results_root, "e2e_arc_batch_gpt-6-luna")
+    archive = load(os.path.join(batch_dir, "e2e_arc_batch_gpt-6-luna_run_archive.json")) \
+        if proc.returncode == 0 else []
+    generated = [e for e in archive if isinstance(e.get("generation"), int)]
+    check([e.get("round") for e in generated] == [1, 2, 2]
+          and all(e["valid_per_question"] == arc_valid for e in generated),
+          f"ARC batch rounds score the ground truth (rounds {[e.get('round') for e in generated]})")
+    evaluated = load(os.path.join(batch_dir, "e2e_arc_batch_gpt-6-luna_run_archive_evaluate.json")) \
+        if proc.returncode == 0 else []
+    tested = [e.get("generation") for e in evaluated if e.get("test_per_question") == arc_test]
+    check(tested == ["initial"] * 5 + [1] and sum(bool(e.get("test_skipped")) for e in evaluated) == 2,
+          f"lean test: the five seeds and the best design (got {tested})")
+    proc = run_cell(cells_path, results_root, "e2e_arc_attrib", backend="ArcStubBackend")
+    attrib = load(os.path.join(results_root, "e2e_arc_attrib", "e2e_arc_attrib_run_archive_evaluate.json")) \
+        if proc.returncode == 0 else []
+    attrib_ledger = os.path.join(results_root, "e2e_arc_attrib", "copilot_ledger.jsonl")
+    calls = ledger(results_root, "e2e_arc_attrib") if os.path.exists(attrib_ledger) else []
+    check(len(attrib) == 1 and attrib[0].get("test_per_question") == [0] * TEST
+          and attrib[0].get("source_cell") == "e2e_arc_batch_gpt-6-luna" and not calls,
+          "the worker-disabled cell scores the selected design with no model call")
+    proc = run_cell(cells_path, results_root, "e2e_arc_transfer", backend="ArcStubBackend")
+    transfer = load(os.path.join(results_root, "e2e_arc_transfer", "e2e_arc_transfer_run_archive_evaluate.json")) \
+        if proc.returncode == 0 else []
+    check(len(transfer) == 3 and transfer[2]["name"] == "Direct-Grid CoT"
+          and all(e["test_per_question"] == arc_test for e in transfer)
+          and all("[e2e_arc_batch_gpt-6-luna]" in e["name"] for e in transfer[:2]),
+          "grouped best_of: one validation pick per group, plus a control, under another worker")
 
     print("\n=== run_parallel: dependencies, done markers, resume ===")
     driver = [sys.executable, os.path.join(ROOT, "experiments", "local", "run_parallel.py"),

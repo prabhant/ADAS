@@ -121,10 +121,16 @@ def render(value: Any, selection: dict) -> Any:
 
 
 def all_cells(grid: dict) -> List[Tuple[dict, Optional[str]]]:
-    """Every cell, rendered where its selection is set; the second item says why not."""
-    selection = grid.get("selection") or {}
+    """Every cell, rendered where its selection is set; the second item says why not.
+
+    A cell (or its stage) may name another selection block with ``selection_key``,
+    so a later study's pick never rewrites an earlier study's cells.
+    """
+    stages = grid.get("stage_defaults") or {}
     out = []
     for raw in expand_matrices(grid):
+        key = raw.get("selection_key") or (stages.get(raw.get("stage")) or {}).get("selection_key") or "selection"
+        selection = grid.get(key) or {}
         try:
             out.append((render(raw, selection), None))
         except ConfigError as exc:
@@ -174,11 +180,20 @@ def check_models(cfg: dict, registry: dict) -> None:
 # ---------------------------------------------------------------------------
 
 def find_cot_baseline(cfg: dict, results_root: str) -> Optional[float]:
-    """The validation CoT accuracy the informed designer is told, from this campaign only."""
+    """The validation CoT accuracy the informed designer is told, from this campaign only.
+
+    Cells on a split other than the domain's default name their baseline cells with
+    ``baseline_cell_prefix`` (the id is ``<prefix>_<worker>[_<effort>]``), so a search on
+    a hard split is never told the stock split's number.
+    """
     worker, domain = cfg["worker"], cfg["domain"]
     effort = cfg.get("worker_reasoning_effort")
-    cell_id = (f"cp3_effort_baseline_{domain}_{worker}_{effort}" if effort
-               else f"cp1_baseline_cot_{domain}_{worker}")
+    prefix = cfg.get("baseline_cell_prefix")
+    if prefix:
+        cell_id = f"{prefix}_{worker}" + (f"_{effort}" if effort else "")
+    else:
+        cell_id = (f"cp3_effort_baseline_{domain}_{worker}_{effort}" if effort
+                   else f"cp1_baseline_cot_{domain}_{worker}")
     path = os.path.join(results_root, cell_id, "cot_baseline.json")
     if not os.path.exists(path):
         return None
@@ -222,6 +237,10 @@ def search_args(cfg: dict, registry: dict, urls: Dict[str, str], results_root: s
         "--test_top_k", str(cfg.get("test_top_k", 0)),
         "--seed_cache_dir", os.path.join(results_root, "_seed_cache"),
     ]
+    # Split files other than the domain's default, relative to the repository root.
+    for key in ("data_filename", "val_data_path", "test_data_path"):
+        if cfg.get(key):
+            args += [f"--{key}", os.path.join(REPO_ROOT, cfg[key])]
     if cfg.get("meta"):
         meta_spec = models[cfg["meta"]]
         args += ["--model", cfg["meta"], "--meta_max_tokens",
@@ -249,9 +268,20 @@ def search_args(cfg: dict, registry: dict, urls: Dict[str, str], results_root: s
         args += ["--sandbox_timeout", str(cfg["sandbox_timeout"])]
     proposals = int(cfg.get("proposals_per_round", 1) or 1)
     if proposals > 1:
-        if cfg["domain"] != "drop":
-            raise ConfigError(f"{cfg['id']}: proposals_per_round is implemented for DROP only")
+        if cfg["domain"] not in ("drop", "arc"):
+            raise ConfigError(f"{cfg['id']}: proposals_per_round is implemented for DROP and ARC only")
         args += ["--proposals_per_round", str(proposals)]
+    if cfg.get("seed_cache_tag"):
+        args += ["--seed_cache_tag", str(cfg["seed_cache_tag"])]
+    if cfg.get("init_agents"):
+        # Reference agents evaluated like seeds, with a cache of their own so the
+        # shared seed archive the designers start from never changes.
+        args += ["--init_archive_file", os.path.join(save_dir, "init_archive.json")]
+        args[args.index("--seed_cache_dir") + 1] = os.path.join(save_dir, "seed_cache")
+    if cfg.get("search_only"):
+        args.append("--search_only")
+    if cfg.get("worker_disabled"):
+        args.append("--worker_disabled")
     condition = cfg.get("condition") or ""
     if condition and condition not in CONDITION_FLAGS:
         raise ConfigError(f"unknown condition {condition!r}")
@@ -277,12 +307,100 @@ def seed_archive(domain: str) -> List[dict]:
     return module.get_init_archive()
 
 
+def control_agents(domain: str) -> List[dict]:
+    path = os.path.join(REPO_ROOT, f"_{domain}", f"{domain}_controls.py")
+    if not os.path.exists(path):
+        return []
+    spec = importlib.util.spec_from_file_location(f"_copilot_controls_{domain}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.get_controls()
+
+
 def best_on_validation(archive: List[dict]) -> dict:
     generated = [e for e in archive if isinstance(e.get("generation"), int)]
     if not generated:
         raise ConfigError("the source cell has no generated design yet")
     # Validation only, earliest generation on ties: selection never sees test scores.
     return max(generated, key=lambda e: (e.get("raw_median_accuracy", 0.0), -e["generation"]))
+
+
+def _selected_entry(source: str, results_root: str) -> dict:
+    source_path = os.path.join(results_root, source, f"{source}_run_archive.json")
+    if not os.path.exists(source_path):
+        raise ConfigError(f"needs {source_path}; run {source} first")
+    best = copy.deepcopy(best_on_validation(load_json(source_path)))
+    return {"thought": best.get("thought"), "name": best.get("name"), "code": best["code"],
+            "generation": best["generation"], "source_cell": source,
+            "source_design_id": best.get("design_id"),
+            "source_raw_median_accuracy": best.get("raw_median_accuracy")}
+
+
+def agent_entries(cfg: dict, spec: dict, results_root: str) -> List[dict]:
+    """Agents named by a test_agents or init_agents block.
+
+    best_of: one cell, a list whose single best design by validation is taken
+    (earliest listed cell on ties), or a list of such lists (one pick each);
+    selected_of: the selected design of each cell;
+    seeds and controls: by name; agents: inline code.
+    """
+    entries = []
+    sources = spec.get("best_of")
+    if sources:
+        # One pick per group: a cell name, a list of cells, or a list of such lists.
+        groups = [sources] if isinstance(sources, str) else list(sources)
+        if not any(isinstance(g, list) for g in groups):
+            groups = [groups]
+        for group in groups:
+            group = [group] if isinstance(group, str) else list(group)
+            picks = [_selected_entry(source, results_root) for source in group]
+            entry = max(enumerate(picks),
+                        key=lambda ip: (ip[1].get("source_raw_median_accuracy") or 0.0, -ip[0]))[1]
+            if len(groups) > 1:
+                entry["name"] = f"{entry['name']} [{entry['source_cell']}]"
+            entries.append(entry)
+    for source in spec.get("selected_of") or []:
+        entry = _selected_entry(source, results_root)
+        entry["name"] = f"{entry['name']} [{source}]"
+        entries.append(entry)
+    wanted = spec.get("seeds") or []
+    seeds = {s["name"]: s for s in seed_archive(cfg["domain"])}
+    missing = [name for name in wanted if name not in seeds]
+    if missing:
+        raise ConfigError(f"unknown seed agents {missing}; known: {sorted(seeds)}")
+    for name in wanted:
+        entries.append({"thought": seeds[name]["thought"], "name": name, "code": seeds[name]["code"],
+                        "generation": "initial"})
+    wanted = spec.get("controls") or []
+    controls = {c["name"]: c for c in control_agents(cfg["domain"])}
+    missing = [name for name in wanted if name not in controls]
+    if missing:
+        raise ConfigError(f"unknown control agents {missing}; known: {sorted(controls)}")
+    for name in wanted:
+        entries.append({"thought": controls[name]["thought"], "name": name, "code": controls[name]["code"],
+                        "generation": "initial", "control": True})
+    # Controls written for the campaign (for example CoT with one instruction changed).
+    for agent in spec.get("agents") or []:
+        entries.append({"thought": agent.get("thought", ""), "name": agent["name"], "code": agent["code"],
+                        "generation": "initial", "control": True})
+    return entries
+
+
+def prepare_init_archive(cfg: dict, results_root: str) -> Optional[str]:
+    """Write the starting archive an init_agents cell evaluates; an existing one is kept."""
+    if not cfg.get("init_agents"):
+        return None
+    path = os.path.join(results_root, cfg["id"], "init_archive.json")
+    if os.path.exists(path):
+        return path
+    entries = [{k: v for k, v in e.items() if k != "generation"}
+               for e in agent_entries(cfg, cfg["init_agents"], results_root)]
+    if not entries:
+        raise ConfigError(f"{cfg['id']}: init_agents names no agent")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as handle:
+        json.dump(entries, handle, indent=2)
+    return path
 
 
 def prepare_test_archive(cfg: dict, results_root: str) -> Optional[str]:
@@ -293,30 +411,7 @@ def prepare_test_archive(cfg: dict, results_root: str) -> Optional[str]:
     path = os.path.join(save_dir, f"{cfg['id']}_run_archive.json")
     if os.path.exists(path):
         return path
-    spec = cfg.get("test_agents") or {}
-    entries = []
-    source = spec.get("best_of")
-    if source:
-        source_path = os.path.join(results_root, source, f"{source}_run_archive.json")
-        if not os.path.exists(source_path):
-            raise ConfigError(f"{cfg['id']} needs {source_path}; run {source} first")
-        best = copy.deepcopy(best_on_validation(load_json(source_path)))
-        entries.append({"thought": best.get("thought"), "name": best.get("name"), "code": best["code"],
-                        "generation": best["generation"], "source_cell": source,
-                        "source_design_id": best.get("design_id"),
-                        "source_raw_median_accuracy": best.get("raw_median_accuracy")})
-    wanted = spec.get("seeds") or []
-    seeds = {s["name"]: s for s in seed_archive(cfg["domain"])}
-    missing = [name for name in wanted if name not in seeds]
-    if missing:
-        raise ConfigError(f"unknown seed agents {missing}; known: {sorted(seeds)}")
-    for name in wanted:
-        entries.append({"thought": seeds[name]["thought"], "name": name, "code": seeds[name]["code"],
-                        "generation": "initial"})
-    # Controls written for the campaign (for example CoT with one instruction changed).
-    for agent in spec.get("agents") or []:
-        entries.append({"thought": agent.get("thought", ""), "name": agent["name"], "code": agent["code"],
-                        "generation": "initial", "control": True})
+    entries = agent_entries(cfg, cfg.get("test_agents") or {}, results_root)
     if not entries:
         raise ConfigError(f"{cfg['id']}: test_agents names no agent")
     os.makedirs(save_dir, exist_ok=True)
@@ -360,6 +455,9 @@ def gateway_command(cfg: dict, results_root: str, global_max_credits: Optional[f
         # One slot file per pace group under the results root, shared by every cell.
         command += ["--pace_dir", os.path.join(results_root, PACE_DIR_NAME),
                     "--pace_rates", ",".join(f"{group}={rate}" for group, rate in rates.items())]
+        weights = cfg.get("pace_weights") or {}
+        if weights:
+            command += ["--pace_weights", ",".join(f"{model}={w}" for model, w in weights.items())]
     if honor_max_tokens:
         command.append("--honor_max_tokens")
     command += ["--client_mode", client_mode]
@@ -517,6 +615,7 @@ def run_cell(args: argparse.Namespace) -> int:
     if os.path.exists(done_file):
         os.remove(done_file)
     prepare_test_archive(cfg, results_root)
+    prepare_init_archive(cfg, results_root)
     halt_file = os.path.join(run_dir, HALT_NAME)
     if os.path.exists(halt_file):
         # The gateway rewrites it at once if the cause (an exhausted cap) persists.

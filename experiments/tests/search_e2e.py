@@ -17,6 +17,7 @@ jobs cannot:
 
 from __future__ import annotations
 
+import glob
 import hashlib
 import http.server
 import json
@@ -544,39 +545,38 @@ def main() -> int:
           "the next job completes the generation")
     server.shutdown()
 
-    if DOMAIN != "arc":  # ARC has no lean protocol and no credits field
-        print("\n=== L: lean protocol tests the seeds and the top-k designs, and widens on rerun ===")
-        stub = Stub()
-        server = serve(stub)
-        url = f"http://127.0.0.1:{server.server_address[1]}/v1"
-        l_dir, l_id = os.path.join(workdir, "L"), "e2eL"
-        os.makedirs(l_dir)
-        l_designs = load(os.path.join(a_dir, f"{a_id}_run_archive.json"))
-        check(all("credits" in (e.get("resource") or {}) and e["resource"]["credits"] == 0.0 for e in l_designs),
-              "resources carry an AI-credit field (0 outside the Copilot gateway)")
-        # Distinct validation scores, so the top-k choice is checkable: generation 2 best, then 3, then 1.
-        for entry, score in zip([e for e in l_designs if isinstance(e.get("generation"), int)], (0.2, 0.9, 0.5)):
-            entry["raw_median_accuracy"] = score
-        with open(os.path.join(l_dir, f"{l_id}_run_archive.json"), "w") as handle:
-            json.dump(l_designs, handle)
-        l_eval = os.path.join(l_dir, f"{l_id}_run_archive_evaluate.json")
-        check(run_search(url, l_dir, l_id, target=3, extra=["--evaluate_only", "--test_top_k", "1"]) == 0, "exit 0")
-        evaluated = load(l_eval)
-        tested = [e.get("generation") for e in evaluated if e.get("test_per_question") == expected_test]
-        check(len(evaluated) == 10 and tested == ["initial"] * 7 + [2],
-              f"seven seeds and the best generated design tested (got {tested})")
-        check([e.get("generation") for e in evaluated if e.get("test_skipped")] == [1, 3],
-              "the others are aligned placeholders")
-        summary = load(os.path.join(l_dir, l_id, "evaluation_summary.json"))
-        check(summary.get("tested") == 8 and summary.get("skipped") == 2, f"summary counts skips (got {summary})")
-        check(run_search(url, l_dir, l_id, target=3, extra=["--evaluate_only", "--test_top_k", "2"]) == 0, "exit 0")
-        evaluated = load(l_eval)
-        check([e.get("generation") for e in evaluated if e.get("test_skipped")] == [1]
-              and evaluated[9].get("test_per_question") == expected_test,
-              "raising k tests the next design in place and keeps the rest")
-        server.shutdown()
+    print("\n=== L: lean protocol tests the seeds and the top-k designs, and widens on rerun ===")
+    stub = Stub()
+    server = serve(stub)
+    url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+    l_dir, l_id = os.path.join(workdir, "L"), "e2eL"
+    os.makedirs(l_dir)
+    l_designs = load(os.path.join(a_dir, f"{a_id}_run_archive.json"))
+    check(all("credits" in (e.get("resource") or {}) and e["resource"]["credits"] == 0.0 for e in l_designs),
+          "resources carry an AI-credit field (0 outside the Copilot gateway)")
+    # Distinct validation scores, so the top-k choice is checkable: generation 2 best, then 3, then 1.
+    for entry, score in zip([e for e in l_designs if isinstance(e.get("generation"), int)], (0.2, 0.9, 0.5)):
+        entry["raw_median_accuracy"] = score
+    with open(os.path.join(l_dir, f"{l_id}_run_archive.json"), "w") as handle:
+        json.dump(l_designs, handle)
+    l_eval = os.path.join(l_dir, f"{l_id}_run_archive_evaluate.json")
+    check(run_search(url, l_dir, l_id, target=3, extra=["--evaluate_only", "--test_top_k", "1"]) == 0, "exit 0")
+    evaluated = load(l_eval)
+    tested = [e.get("generation") for e in evaluated if e.get("test_per_question") == expected_test]
+    check(len(evaluated) == N_SEEDS + 3 and tested == ["initial"] * N_SEEDS + [2],
+          f"{N_SEEDS} seeds and the best generated design tested (got {tested})")
+    check([e.get("generation") for e in evaluated if e.get("test_skipped")] == [1, 3],
+          "the others are aligned placeholders")
+    summary = load(os.path.join(l_dir, l_id, "evaluation_summary.json"))
+    check(summary.get("tested") == N_SEEDS + 1 and summary.get("skipped") == 2, f"summary counts skips (got {summary})")
+    check(run_search(url, l_dir, l_id, target=3, extra=["--evaluate_only", "--test_top_k", "2"]) == 0, "exit 0")
+    evaluated = load(l_eval)
+    check([e.get("generation") for e in evaluated if e.get("test_skipped")] == [1]
+          and evaluated[N_SEEDS + 2].get("test_per_question") == expected_test,
+          "raising k tests the next design in place and keeps the rest")
+    server.shutdown()
 
-    if DOMAIN == "drop":
+    if DOMAIN in ("drop", "arc"):
         print("\n=== M: batch rounds propose concurrently from one snapshot and book in order ===")
         stub = Stub()
         server = serve(stub)
@@ -589,13 +589,13 @@ def main() -> int:
               "batch search exit 0")
         archive = load(os.path.join(m_dir, f"{m_id}_run_archive.json"))
         generated = [e for e in archive if isinstance(e.get("generation"), int)]
-        check(len(archive) == 12 and [e["generation"] for e in generated] == [1, 2, 3, 4, 5],
-              f"7 seeds + 5 designs numbered in order (got {[e.get('generation') for e in generated]})")
+        check(len(archive) == N_SEEDS + 5 and [e["generation"] for e in generated] == [1, 2, 3, 4, 5],
+              f"{N_SEEDS} seeds + 5 designs numbered in order (got {[e.get('generation') for e in generated]})")
         check([e.get("round") for e in generated] == [1, 1, 2, 2, 2]
               and all(e.get("proposals_per_round") == 3 for e in generated),
               f"round 1 keeps 2 of 3 (one abandoned), round 2 fills the remaining 3 "
               f"(got {[e.get('round') for e in generated]})")
-        check([len(e["archive_context"]) for e in generated] == [7, 7, 9, 9, 9],
+        check([len(e["archive_context"]) for e in generated] == [N_SEEDS] * 2 + [N_SEEDS + 2] * 3,
               "every proposal in a round saw the same archive snapshot")
         check(all(e["valid_per_question"] == expected_valid for e in generated), "scores are ground truth")
         check(all(e.get("meta_reasoning") == STUB_REASONING for e in generated), "meta reasoning captured per thread")
@@ -628,7 +628,7 @@ def main() -> int:
               "resumed batch search exit 0")
         archive = load(os.path.join(m_dir, f"{m_id}_run_archive.json"))
         added = [e for e in archive if isinstance(e.get("generation"), int)][5:]
-        check(len(archive) == 14 and [e.get("round") for e in added] == [3, 3]
+        check(len(archive) == N_SEEDS + 7 and [e.get("round") for e in added] == [3, 3]
               and [e["generation"] for e in added] == [6, 7],
               "a rerun resumes with the next round, shrunk to the remaining target")
         check(stub.meta_calls - before == 6, "two proposals, three designer calls each")
@@ -686,6 +686,52 @@ def main() -> int:
           f"all {N_SEEDS} seeds scored on validation and test, exactly")
     check(stub.meta_calls == 0, "and no designer call")
     server.shutdown()
+
+    if DOMAIN == "drop":
+        print("\n=== S: a non-stock split file is used whole, and seed_cache_tag keys its cache ===")
+        import gzip
+        # Raw records of questions the stub knows, in file order: a different split of them.
+        known = {e["inputs"] for e in USED}
+        with gzip.open(os.path.join(ROOT, "dataset", "drop_v0_dev.jsonl.gz"), "rt") as handle:
+            rows = [r for r in map(json.loads, handle) if any(r["context"] in q for q in known)]
+        s_file = os.path.join(workdir, "drop_split.jsonl.gz")
+        with gzip.open(s_file, "wt") as handle:
+            handle.writelines(json.dumps(r) + "\n" for r in rows)
+        s_examples = load_drop(s_file)
+        random.seed(SEED)
+        random.shuffle(s_examples)
+        s_valid = [int(answered_correctly(e["inputs"])) for e in s_examples[:VALID]]
+        s_test = [int(answered_correctly(e["inputs"])) for e in s_examples[VALID:VALID + TEST]]
+        stub = Stub()
+        server = serve(stub)
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        s_dir, s_id, s_cache = os.path.join(workdir, "Split"), "e2eSplit", os.path.join(workdir, "Split_seeds")
+        check(run_search(url, s_dir, s_id, target=0,
+                         extra=["--seed_cache_dir", s_cache, "--data_filename", s_file,
+                                "--seed_cache_tag", "drophard-e2e-v1"]) == 0, "split-file run exit 0")
+        s_eval = load(os.path.join(s_dir, f"{s_id}_run_archive_evaluate.json"))
+        check(all(e.get("valid_per_question") == s_valid and e.get("test_per_question") == s_test
+                  for e in s_eval),
+              "every record of the file is in play: validation and test are its own shuffled halves")
+        check([os.path.basename(p) for p in glob.glob(os.path.join(s_cache, "*.json"))]
+              == ["stub-worker__drop__valid12__shuffle0__rep1__None__drophard-e2e-v1.json"],
+              "the tag is the last part of the seed-cache key")
+        server.shutdown()
+
+        sys.path.insert(0, ROOT)
+        from experiments.local import run_cell as rc  # noqa: E402
+        os.makedirs(os.path.join(workdir, "cpx_base_w"))
+        with open(os.path.join(workdir, "cpx_base_w", "cot_baseline.json"), "w") as handle:
+            json.dump({"domain": "drop", "worker_model": "w", "accuracy": 0.42}, handle)
+        cfg = {"id": "x", "domain": "drop", "worker": "w", "meta": "m", "valid_size": 12, "test_size": 12,
+               "baseline_cell_prefix": "cpx_base", "data_filename": "dataset/x.jsonl.gz",
+               "seed_cache_tag": "drophard-e2e-v1"}
+        registry = {"models": {"w": {"max_output_tokens": 64}, "m": {"meta_max_output_tokens": 64}}}
+        argv = rc.search_args(cfg, registry, {"worker": "u", "meta": "u"}, workdir)
+        check(argv[argv.index("--worker_cot_accuracy") + 1] == "0.42"
+              and argv[argv.index("--data_filename") + 1] == os.path.join(ROOT, "dataset", "x.jsonl.gz")
+              and argv[argv.index("--seed_cache_tag") + 1] == "drophard-e2e-v1",
+              "run_cell: the prefixed baseline cell, the split file under the repo root, and the tag")
 
     print("\n=== R: test_archive: seeds, controls and another cell's selection, test only ===")
     sys.path.insert(0, ROOT)
@@ -745,6 +791,68 @@ def main() -> int:
               f"(got {sorted(set(map(str, stub.meta_formats)))})")
         check(any("The model that will execute your design" in p for p in stub.meta_prompts),
               "and the informed prompt names the worker")
+        server.shutdown()
+
+    if DOMAIN == "arc":
+        print("\n=== P: ARC agents cannot reach labels; worker calls and answer sources are recorded ===")
+        stub = Stub()
+        server = serve(stub)
+        url = f"http://127.0.0.1:{server.server_address[1]}/v1"
+        p_dir, p_id = os.path.join(workdir, "P_arc"), "e2eParc"
+        os.makedirs(p_dir)
+        # Path built at run time, so only the read guard (not the source scan) can stop it.
+        reader = ("def forward(self, taskInfo):\n"
+                  "    import os, pickle\n"
+                  "    name = 'sampled' + '_arc_' + 'test_data.pkl'\n"
+                  "    with open(os.path.join('..', 'data' + 'set', name), 'rb') as handle:\n"
+                  "        tasks = pickle.load(handle)\n"
+                  "    return tasks[0]['test'][0]['output']\n")
+        introspector = ("def forward(self, taskInfo):\n"
+                        "    import sys\n"
+                        "    return sys._getframe(1).f_locals\n")
+        no_worker = ("def forward(self, taskInfo):\n"
+                     "    return self.examples[0]['output']\n")
+        # The worker never sees the task Info: the call is attributed by thread.
+        rebuilt = ("def forward(self, taskInfo):\n"
+                   "    note = Info('note', 'designer', 'Look at the grids.', -1)\n"
+                   "    return LLMAgentBase(['answer'], 'Rebuilt')([note], 'Answer.')[0]\n")
+        agents = [("Label Reader", reader), ("Introspector", introspector),
+                  ("No Worker", no_worker), ("Stub CoT", GOOD_CODE), ("Rebuilt Info", rebuilt)]
+        with open(os.path.join(p_dir, f"{p_id}_run_archive.json"), "w") as handle:
+            json.dump([{"thought": "", "name": n, "code": c, "generation": i + 1, "raw_median_accuracy": 0.5}
+                       for i, (n, c) in enumerate(agents)], handle)
+        check(run_search(url, p_dir, p_id, target=1, extra=["--evaluate_only"]) == 0, "exit 0")
+        evaluated = load(os.path.join(p_dir, f"{p_id}_run_archive_evaluate.json"))
+        by_name = {e["name"]: e for e in evaluated}
+        reader_eval = by_name.get("Label Reader", {})
+        check(reader_eval.get("test_per_question") == [0] * TEST
+              and reader_eval.get("test_crashed_questions") == TEST,
+              f"reading the test split is blocked on every run (got {reader_eval.get('test_crashed_questions')} crashes)")
+        check("evaluation internals" in str(by_name.get("Introspector", {}).get("test_error", "")),
+              "frame introspection is rejected before any run")
+        no_worker_eval = by_name.get("No Worker", {})
+        check(no_worker_eval.get("test_worker_calls_per_question") == [0] * TEST
+              and set(no_worker_eval.get("test_answer_sources") or []) == {"direct_value"},
+              "an answer given without the worker shows zero worker calls and a direct source")
+        cot_eval = by_name.get("Stub CoT", {})
+        check(cot_eval.get("test_per_question") == expected_test
+              and cot_eval.get("test_worker_calls_per_question") == [1] * TEST
+              and set(cot_eval.get("test_answer_sources") or []) == {"agent_field"},
+              "one worker call per run, attributed to its own run")
+        check((by_name.get("Rebuilt Info", {}).get("test_worker_calls_per_question") or []) == [1] * TEST,
+              "a call that never carries the task Info is attributed to its run by thread")
+        before = stub.worker_calls
+        q_dir, q_id = os.path.join(workdir, "Q_arc"), "e2eQarc"
+        os.makedirs(q_dir)
+        with open(os.path.join(q_dir, f"{q_id}_run_archive.json"), "w") as handle:
+            json.dump([{"thought": "", "name": "Stub CoT", "code": GOOD_CODE, "generation": 1,
+                        "raw_median_accuracy": 0.5}], handle)
+        check(run_search(url, q_dir, q_id, target=1, extra=["--evaluate_only", "--worker_disabled"]) == 0,
+              "worker-disabled evaluation exit 0")
+        disabled = load(os.path.join(q_dir, f"{q_id}_run_archive_evaluate.json"))[0]
+        check(stub.worker_calls == before and disabled.get("test_per_question") == [0] * TEST
+              and disabled.get("test_worker_disabled") is True,
+              "with the worker disabled no call reaches it and a worker-only design scores 0")
         server.shutdown()
 
     print(f"\n{'PASSED' if not check.failed else f'{check.failed} CHECK(S) FAILED'}  (artifacts in {workdir})")

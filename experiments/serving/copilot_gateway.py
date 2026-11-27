@@ -84,7 +84,7 @@ STRUCTURED_OUTPUT_MESSAGE = "structured output is not supported for this request
 _OVERFLOW_HINTS = (
     "context length", "context window", "maximum context", "prompt is too long",
     "input is too long", "too many tokens", "token limit", "exceeds the limit",
-    "max_prompt_tokens", "request too large",
+    "max_prompt_tokens", "request too large", "prompt budget",
 )
 _RATE_HINTS = ("rate limit", "rate_limit", "too many requests", "throttl")
 _SCHEMA_HINTS = ("response_format", "json_schema", "structured output", "responseformat",
@@ -273,7 +273,19 @@ def classify_backend_error(exc: BaseException) -> Tuple[str, str]:
 
 
 HTTP_STATUS = {"overflow": 400, "schema": 400, "rate_limit": 429, "timeout": 504,
-               "transient": 502, "bad_request": 400, "forbidden": 403}
+               "transient": 502, "bad_request": 400, "forbidden": 403, "content_filter": 422}
+
+
+def withheld_by_filter(result: "TurnResult") -> bool:
+    """A reply the provider's content filter withheld: its last finish reason is the filter's
+    and no output token was produced. The runtime fills the content with a placeholder ("The
+    model returned no content because the response was blocked by content filtering."), so an
+    empty content is not required."""
+    usage = result.usage or []
+    finishes = [u.finish_reason for u in usage if u.finish_reason]
+    if not finishes or finishes[-1] != "content_filter":
+        return False
+    return not (result.content or "").strip() or sum(u.output_tokens for u in usage) == 0
 
 
 @dataclass
@@ -366,9 +378,13 @@ class SharedPacer:
     so ``all`` is the group that matters; per-model rates can sit below it.
     """
 
-    def __init__(self, directory: str, rates: Dict[str, float]) -> None:
+    def __init__(self, directory: str, rates: Dict[str, float],
+                 weights: Optional[Dict[str, float]] = None) -> None:
         self.directory = directory
         self.rates = {g: r for g, r in rates.items() if r and r > 0}
+        # Account-budget units per call of a model (default 1): a Claude Sonnet 5.5 call
+        # weighs on the account limit like about three GPT-6 Luna calls (2026-11-24).
+        self.weights = {m: w for m, w in (weights or {}).items() if w and w > 0}
         os.makedirs(directory, exist_ok=True)
 
     def group_for(self, model: str, families: Dict[str, str]) -> Optional[str]:
@@ -380,8 +396,21 @@ class SharedPacer:
             return family
         return ACCOUNT_GROUP if ACCOUNT_GROUP in self.rates else None
 
-    def reserve(self, group: Optional[str]) -> float:
-        """Claim the next start slot of ``group``; returns the seconds to wait."""
+    def groups_for(self, model: str, families: Dict[str, str]) -> List[str]:
+        """Every group a call draws from: its own (or its family's), and ``all`` as well.
+
+        The account limit counts every model (2026-11-24: GPT-6 Luna at ~400 calls/min
+        rate-limited Claude Sonnet 5.5 paced in its own group), so a model with its own,
+        lower rate still spends from the account-wide budget.
+        """
+        own = self.group_for(model, families)
+        groups = [own] if own else []
+        if ACCOUNT_GROUP in self.rates and own != ACCOUNT_GROUP:
+            groups.append(ACCOUNT_GROUP)
+        return groups
+
+    def reserve(self, group: Optional[str], weight: float = 1.0) -> float:
+        """Claim the next start slot of ``group`` (``weight`` slots wide); returns the seconds to wait."""
         rate = self.rates.get(group or "")
         if not rate:
             return 0.0
@@ -398,7 +427,7 @@ class SharedPacer:
                 start = max(now, next_slot)
                 handle.seek(0)
                 handle.truncate()
-                handle.write(repr(start + 60.0 / rate))
+                handle.write(repr(start + weight * 60.0 / rate))
                 handle.flush()
             finally:
                 fcntl.flock(handle, fcntl.LOCK_UN)
@@ -752,7 +781,8 @@ class Gateway:
                  conversation_ttl: float = 7200.0, max_calls_per_minute: float = 0.0,
                  max_retry_wait: float = 0.0, rate_limit_backoff: float = 0.0,
                  pacer: Optional[SharedPacer] = None,
-                 families: Optional[Dict[str, str]] = None) -> None:
+                 families: Optional[Dict[str, str]] = None,
+                 content_filter_retries: int = 2) -> None:
         self.backend = backend
         self.ledger = ledger
         self.pricing = pricing
@@ -777,6 +807,10 @@ class Gateway:
         # per-gateway max_calls_per_minute still applies on top as a per-cell cap.
         self.pacer = pacer
         self.families = families or {}
+        # A reply the provider's content filter withheld arrives as an empty success
+        # (2026-11-24: most Claude worker replies on ARC and DROP). Retried a few times,
+        # then failed loudly, so it is never scored as the model's wrong answer.
+        self.content_filter_retries = content_filter_retries
         self._next_slot = 0.0
         self.loop: Optional[asyncio.AbstractEventLoop] = None
         self._semaphores: Dict[str, asyncio.Semaphore] = {}
@@ -785,7 +819,8 @@ class Gateway:
         self._halt_event: Optional[asyncio.Event] = None
         self._released = False
         self._warned_unpriced: set = set()
-        self.counters = {"fresh": 0, "continued": 0, "flattened": 0, "errors": 0, "held": 0}
+        self.counters = {"fresh": 0, "continued": 0, "flattened": 0, "errors": 0, "held": 0,
+                         "content_filtered": 0}
 
     # -- loop management -----------------------------------------------------
 
@@ -858,7 +893,9 @@ class Gateway:
             if start > now:
                 await asyncio.sleep(start - now)
         if self.pacer is not None and model:
-            wait = self.pacer.reserve(self.pacer.group_for(model, self.families))
+            weight = self.pacer.weights.get(model, 1.0)
+            wait = max([self.pacer.reserve(g, weight if g == ACCOUNT_GROUP else 1.0)
+                        for g in self.pacer.groups_for(model, self.families)] or [0.0])
             if wait > 0:
                 await asyncio.sleep(wait)
 
@@ -918,12 +955,26 @@ class Gateway:
 
         started = time.time()
         attempt = 0
+        filtered = 0
         while True:
             try:
                 await self._pace(model)
                 async with self._semaphore(port.role):
                     result, mode = await self._turn(port, model, system, turns, messages, schema,
                                                     effort, max_tokens, tag=request.get("user"))
+                if withheld_by_filter(result):
+                    self.counters["content_filtered"] += 1
+                    self._record(port, request, model, result, "error", started, effort, schema,
+                                 error="content_filter: the provider's content filter withheld the reply")
+                    reason = self.ledger.exhausted_reason()
+                    if reason:
+                        self.halt(reason)
+                        await self._hold()
+                    if filtered < self.content_filter_retries:
+                        filtered += 1
+                        continue
+                    raise GatewayError("content_filter", f"the provider's content filter withheld the "
+                                                         f"reply on {filtered + 1} attempts")
                 break
             except GatewayError:
                 raise
@@ -1188,6 +1239,9 @@ def create_parser() -> argparse.ArgumentParser:
     parser.add_argument("--pace_rates", default="",
                         help="calls/min per pace group, e.g. 'openai=600,anthropic=350'; a group is a "
                              "model id or its family in --pricing")
+    parser.add_argument("--pace_weights", default="",
+                        help="slots of the account-wide `all` group per call, by model, e.g. "
+                             "'claude-sonnet-5.5=3' (default 1)")
     parser.add_argument("--max_retries", type=int, default=5)
     parser.add_argument("--rate_limit_backoff", type=float, default=30.0,
                         help="minimum wait after a rate-limit error (rate-limited attempts are billed)")
@@ -1237,7 +1291,7 @@ def run(args: argparse.Namespace, backend: Optional[Backend] = None) -> int:
     pacer = None
     rates = parse_rates(args.pace_rates)
     if args.pace_dir and rates:
-        pacer = SharedPacer(args.pace_dir, rates)
+        pacer = SharedPacer(args.pace_dir, rates, parse_rates(args.pace_weights))
     gateway = Gateway(backend, ledger, load_pricing(args.pricing), cell=args.cell,
                       request_timeout=args.request_timeout, max_concurrency=args.max_concurrency,
                       max_retries=args.max_retries, halt_file=args.halt_file,

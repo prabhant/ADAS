@@ -20,7 +20,11 @@
 # restarts: the gateway reads the cell's ledger back. `global_max_credits` caps
 # the sum of every ledger under the results root.
 
-global_max_credits: 21000   # 50,000 budget; raised from 8,724 spent for the Luna replication (cap 12,000)
+# 50,000 budget. Raised for the ARC study (experimental_plan_copilot_arc.md): 12,613
+# reconciled from every ledger on 2026-11-03, plus the 12,000-credit ARC tranche.
+# Raised for the designer x worker crossover (experimental_plan_copilot_crossover.md):
+# 13,537 reconciled from every ledger on 2026-11-24, plus its 200,000-credit budget.
+global_max_credits: 213537
 
 selection:
   # Filled 2026-10-29 by experiments/local/screen_report.py, mechanically: only the three
@@ -32,6 +36,13 @@ selection:
   # Phase 0: effort changes output tokens for all three workers (Haiku 145 -> 351 from
   # low to high); the Phase 2 worker keeps the effort contrast within one model.
   effort_worker: claude-haiku-5.5
+
+# ARC study: written by `python experiments/local/arc_report.py screen` from the
+# validation screen by the rule fixed in experimental_plan_copilot_arc.md. Until then
+# every cell that renders {worker} from it refuses to run.
+selection_arc:
+  worker: null
+  transfer_workers: []
 
 common:
   shuffle_seed: 0
@@ -74,6 +85,10 @@ domains:
   mmlu: {valid_size: 128, test_size: 800, n_repreat: 1}
   drop: {valid_size: 128, test_size: 800, n_repreat: 1}
   gpqa: {valid_size: 32, test_size: 166, n_repreat: 5}
+  # ARC (experimental_plan_copilot_arc.md): ADAS's fixed 20/60 splits, 5 passes per task.
+  # The tag keys seed caches to the split files (SHA-256 prefixes) and protocol version.
+  arc: {valid_size: 20, test_size: 60, n_repreat: 5, max_workers: 32, max_concurrency: 64,
+        seed_cache_tag: "arcsplit-2c54a6a2-1755f771-v1"}
 
 stage_defaults:
   cp0_smoke:
@@ -167,6 +182,111 @@ stage_defaults:
   cpl_test: {n_generation: 0, test_size: 300, max_calls_per_minute: 0, max_credits: 1000,
              sandbox_timeout: 14400}
 
+  # ARC study (experimental_plan_copilot_arc.md). Cells name `selection_arc`, so the
+  # DROP `selection` above is never re-rendered. Paced only by the shared account pace.
+  cpa_smoke:
+    domain: arc
+    selection_key: selection_arc
+    n_generation: 2
+    valid_size: 4
+    n_repreat: 1
+    test_size: 0
+    max_attempts: 6
+    debug_max: 3
+    search_only: true
+    allow_missing_baseline: true
+    max_calls_per_minute: 0
+    max_credits: 80
+  # A1 screen, validation only: stock seeds into the shared cache, the frozen controls
+  # into a cache of their own, and the CoT number the informed designer is told.
+  cpa_seeds: {domain: arc, selection_key: selection_arc, n_generation: 0, test_size: 0,
+              max_calls_per_minute: 0, max_credits: 800, sandbox_timeout: 14400}
+  cpa_ctrl: {domain: arc, selection_key: selection_arc, n_generation: 0, test_size: 0,
+             max_calls_per_minute: 0, max_credits: 300, sandbox_timeout: 14400,
+             init_agents: {controls: [Direct-Grid CoT, Bare Direct Grid, Format-Explicit Code CoT]}}
+  cpa_baseline: {domain: arc, selection_key: selection_arc, n_generation: 0, test_size: 0,
+                 max_calls_per_minute: 0, max_credits: 200, sandbox_timeout: 14400}
+  # A2: 15 accepted designs (45 attempts), lean test of the seeds and the top 5 designs.
+  cpa_search: &cpa_search
+    domain: arc
+    selection_key: selection_arc
+    n_generation: 15
+    max_attempts: 45
+    debug_max: 3
+    require_seed_cache: true
+    test_top_k: 5
+    test_size: 60
+    max_calls_per_minute: 0
+    max_credits: 1500
+    sandbox_timeout: 14400
+  cpa_batch3: {<<: *cpa_search, proposals_per_round: 3, max_concurrency: 128}
+  cpa_random: {<<: *cpa_search, n_generation: 15}
+  cpa_test: {domain: arc, selection_key: selection_arc, n_generation: 0, test_size: 60,
+             max_calls_per_minute: 0, max_credits: 1000, sandbox_timeout: 14400}
+
+  # Designer x worker crossover (experimental_plan_copilot_crossover.md). The hard splits
+  # ride on the stages: the `domains` block keys only by domain name and would change every
+  # earlier DROP and ARC cell. Paced only by the shared account pace; Claude Sonnet 5.5
+  # draws from its own group (its limit is lower and its rate-limited calls are billed).
+  cpx_drophard: &cpx_drophard
+    domain: drop
+    data_filename: dataset/drop_hard/drop_hard_v1.jsonl.gz
+    seed_cache_tag: drophard-134db743-v1
+    baseline_cell_prefix: cpx_baseline_cot_drophard
+    valid_size: 128
+    test_size: 300
+    n_repreat: 1
+    max_calls_per_minute: 0
+    # Claude Sonnet 5.5 also spends from `all`, three slots per call (Amendment 2), so it
+    # speeds up when the GPT-6 Luna cells are idle and the account stays under its limit.
+    pace_rates: &cpx_pace {all: 340, claude-sonnet-5.5: 110}
+    pace_weights: &cpx_weights {claude-sonnet-5.5: 3}
+    sandbox_timeout: 14400
+  # ARC-hard v2: the v1 tasks, each under a fixed colour permutation and dihedral
+  # transform. On v1 (the public grids) Copilot's filter withheld every code-writing Claude
+  # reply (2026-11-24); v1's screen is void (experimental_plan_copilot_crossover.md, Amendment 1).
+  cpx_archard: &cpx_archard
+    domain: arc
+    val_data_path: dataset/arc_hard/arc_eval12r_val_v1.pkl
+    test_data_path: dataset/arc_hard/arc_eval12r_test_v1.pkl
+    seed_cache_tag: arcsplit-cceb9854-f8002623-v1
+    baseline_cell_prefix: cpx_baseline_cot_archard
+    valid_size: 30
+    test_size: 71
+    n_repreat: 2
+    max_workers: 32
+    max_concurrency: 64
+    max_calls_per_minute: 0
+    pace_rates: *cpx_pace
+    pace_weights: *cpx_weights
+    sandbox_timeout: 14400
+  # Split construction: the held-out reference (GPT-5.6 Luna, format-CoT) on the whole
+  # DROP pool, twice. valid_size 0 makes the search's test slice the entire shuffled pool.
+  cpx_ref_pool: {<<: *cpx_drophard, data_filename: experiments/results_copilot/_xover_splits/drop_pool_v1.jsonl.gz,
+                 seed_cache_tag: null, valid_size: 0, test_size: 7772, n_repreat: 2, n_generation: 0,
+                 max_credits: 600}
+  cpx_smoke_drop: {domain: drop, n_generation: 2, valid_size: 8, test_size: 0, n_repreat: 1, max_attempts: 6,
+                   debug_max: 3, search_only: true, allow_missing_baseline: true, max_calls_per_minute: 0,
+                   pace_rates: *cpx_pace, pace_weights: *cpx_weights, max_credits: 80}
+  cpx_smoke_arc: {<<: *cpx_archard, n_generation: 2, valid_size: 4, n_repreat: 1, test_size: 0, max_attempts: 6,
+                  debug_max: 3, search_only: true, allow_missing_baseline: true, max_credits: 150}
+  # Screen (validation only), by the saturation rule.
+  cpx_dseeds: {<<: *cpx_drophard, n_generation: 0, test_size: 0, max_credits: 3500}
+  cpx_dbaseline: {<<: *cpx_drophard, n_generation: 0, test_size: 0, n_repreat: 5, max_credits: 800}
+  # The format control on the validation questions: test slice [0, 128) is validation.
+  cpx_dvalctrl: {<<: *cpx_drophard, n_generation: 0, valid_size: 0, test_size: 128, n_repreat: 5, max_credits: 800}
+  cpx_aseeds: {<<: *cpx_archard, n_generation: 0, test_size: 0, max_credits: 8000}
+  cpx_actrl: {<<: *cpx_archard, n_generation: 0, test_size: 0, max_credits: 2000,
+              init_agents: {controls: [Direct-Grid CoT, Bare Direct Grid, Format-Explicit Code CoT]}}
+  cpx_abaseline: {<<: *cpx_archard, n_generation: 0, test_size: 0, max_credits: 1000}
+  # Searches: the Luna replication's protocol (15 designs, lean test of the seeds and top 5).
+  cpx_dsearch: &cpx_dsearch {<<: *cpx_drophard, n_generation: 15, max_attempts: 45, debug_max: 3,
+                             require_seed_cache: true, test_top_k: 5, max_credits: 2500}
+  cpx_asearch: &cpx_asearch {<<: *cpx_archard, n_generation: 15, max_attempts: 45, debug_max: 3,
+                             require_seed_cache: true, test_top_k: 5, max_credits: 6000}
+  cpx_dtest: {<<: *cpx_drophard, n_generation: 0, max_credits: 1500}
+  cpx_atest: {<<: *cpx_archard, n_generation: 0, max_credits: 4000}
+
 # Each list-valued field expands into one cell per combination.
 matrices:
   - {id: "cp1_bare_{domain}_{worker}", stage: cp1_bare, condition: bare_model, meta: null,
@@ -183,6 +303,54 @@ matrices:
   - {id: "cpl_batch3_{meta}_drop_gpt-6-luna_{seed}", stage: cpl_batch3, group: luna,
      meta: [gpt-6-luna, claude-haiku-5.5], worker: gpt-6-luna, domain: drop, seed: [a, b],
      after: cp1_baseline_cot_drop_gpt-6-luna}
+  # ARC A1 screen: all three workers, validation only (python experiments/local/run_parallel.py
+  # --group arc_screen), then `python experiments/local/arc_report.py screen --write`.
+  - {id: "cpa_seeds_arc_{worker}", stage: cpa_seeds, group: arc_screen, condition: seed_eval,
+     meta: null, worker: [claude-haiku-5.5, gpt-6-luna, gpt-5.6-luna], domain: arc}
+  - {id: "cpa_ctrl_arc_{worker}", stage: cpa_ctrl, group: arc_screen, condition: seed_eval,
+     meta: null, worker: [claude-haiku-5.5, gpt-6-luna, gpt-5.6-luna], domain: arc}
+  - {id: "cp1_baseline_cot_arc_{worker}", stage: cpa_baseline, group: arc_screen, condition: solo_cot,
+     meta: null, worker: [claude-haiku-5.5, gpt-6-luna, gpt-5.6-luna], domain: arc}
+  # ARC A2: two designers x two search modes x two replicates for the selected worker.
+  - {id: "cpa_seq_{meta}_arc_{worker}_{seed}", stage: cpa_search, group: arc_search,
+     meta: [claude-haiku-5.5, gpt-6-luna], worker: "{worker}", domain: arc, seed: [a, b],
+     after: "cp1_baseline_cot_arc_{worker},cpa_seeds_arc_{worker}"}
+  - {id: "cpa_batch3_{meta}_arc_{worker}_{seed}", stage: cpa_batch3, group: arc_search,
+     meta: [claude-haiku-5.5, gpt-6-luna], worker: "{worker}", domain: arc, seed: [a, b],
+     after: "cp1_baseline_cot_arc_{worker},cpa_seeds_arc_{worker}"}
+
+  # Designer x worker crossover (experimental_plan_copilot_crossover.md): screen cells
+  # (validation only) and the searches. Workers are literal, so no selection renders them.
+  - {id: "cpx_dseeds_drophard_{worker}", stage: cpx_dseeds, group: xover_screen, condition: seed_eval,
+     meta: null, worker: [gpt-6-luna, claude-sonnet-5.5]}
+  - {id: "cpx_baseline_cot_drophard_{worker}", stage: cpx_dbaseline, group: xover_screen, condition: solo_cot,
+     meta: null, worker: [gpt-6-luna, claude-sonnet-5.5]}
+  - {id: "cpx_aseeds_archard_{worker}", stage: cpx_aseeds, group: xover_screen, condition: seed_eval,
+     meta: null, worker: [gpt-6-luna]}
+  - {id: "cpx_actrl_archard_{worker}", stage: cpx_actrl, group: xover_screen, condition: seed_eval,
+     meta: null, worker: [gpt-6-luna]}
+  - {id: "cpx_baseline_cot_archard_{worker}", stage: cpx_abaseline, group: xover_screen, condition: solo_cot,
+     meta: null, worker: [gpt-6-luna]}
+  # DROP-hard searches: three designers for GPT-6 Luna (Amendment 2: it replaces Claude
+  # Haiku 5.5 as the weaker worker), two for Claude Sonnet 5.5, two replicates each.
+  - {id: "cpx_d_{meta}_for_gpt-6-luna_{seed}", stage: cpx_dsearch, group: xover_search,
+     meta: [claude-sonnet-5.5, claude-haiku-5.5, gpt-6-luna], worker: gpt-6-luna, seed: [a, b],
+     after: "cpx_baseline_cot_drophard_gpt-6-luna,cpx_dseeds_drophard_gpt-6-luna"}
+  - {id: "cpx_d_{meta}_for_claude-sonnet-5.5_{seed}", stage: cpx_dsearch, group: xover_search,
+     meta: [claude-haiku-5.5, claude-sonnet-5.5], worker: claude-sonnet-5.5, seed: [a, b], max_credits: 20000,
+     after: "cpx_baseline_cot_drophard_claude-sonnet-5.5,cpx_dseeds_drophard_claude-sonnet-5.5"}
+  # ARC-hard searches: the designers for GPT-6 Luna (Amendment 2). Claude Sonnet 5.5 as the
+  # ARC worker is dropped (Amendment 1: about 6.6 credits per call and calls that hang); its
+  # cells stay in the grid, disabled.
+  - {id: "cpx_a_{meta}_for_gpt-6-luna_{seed}", stage: cpx_asearch, group: xover_search,
+     meta: [claude-sonnet-5.5, claude-haiku-5.5, gpt-6-luna], worker: gpt-6-luna, seed: [a, b],
+     after: "cpx_baseline_cot_archard_gpt-6-luna,cpx_aseeds_archard_gpt-6-luna"}
+  - {id: "cpx_a_{meta}_for_claude-sonnet-5.5_a", stage: cpx_asearch, group: xover_search,
+     meta: [claude-haiku-5.5, claude-sonnet-5.5], worker: claude-sonnet-5.5, max_credits: 40000, enabled: false,
+     after: "cpx_baseline_cot_archard_claude-sonnet-5.5,cpx_aseeds_archard_claude-sonnet-5.5"}
+  - {id: "cpx_a_{meta}_for_claude-sonnet-5.5_b", stage: cpx_asearch, group: xover_search_b,
+     meta: [claude-haiku-5.5, claude-sonnet-5.5], worker: claude-sonnet-5.5, max_credits: 40000, enabled: false,
+     after: "cpx_baseline_cot_archard_claude-sonnet-5.5,cpx_aseeds_archard_claude-sonnet-5.5"}
 
 cells:
   # Phase 0: two generations end to end, Claude Haiku 5.5 as designer and worker.
@@ -215,7 +383,8 @@ cells:
     test_agents: &cot_and_format_control
       seeds: [Chain-of-Thought]
       agents:
-        - name: Chain-of-Thought, minimal answer format
+        - &format_cot_agent
+          name: Chain-of-Thought, minimal answer format
           thought: The CoT seed with one change, the answer format both Phase 2 searches converged on.
           code: |
             def forward(self, taskInfo):
@@ -336,3 +505,165 @@ cells:
      test_agents: {<<: *cot_and_format_control, best_of: cpl_seq_gpt-6-luna_drop_gpt-6-luna_a,
                    seeds: [Chain-of-Thought, Self-Consistency with Chain-of-Thought, LLM Debate]},
      after: [cpl_seq_gpt-6-luna_drop_gpt-6-luna_a]}
+
+  # ---------------------------------------------------------------------------------
+  # ARC study (experimental_plan_copilot_arc.md). Gate cells run by hand; the screen and
+  # search groups with run_parallel.py; selection_arc is written between them.
+  # ---------------------------------------------------------------------------------
+
+  # A0: both designers through the real gateway, the batch path, and every worker's
+  # first ARC calls, on 4 validation tasks with no test phase.
+  - {id: cpa_smoke_seq_claude-haiku-5.5, stage: cpa_smoke, group: arc_gate,
+     meta: claude-haiku-5.5, worker: claude-haiku-5.5}
+  - {id: cpa_smoke_seq_gpt-6-luna, stage: cpa_smoke, group: arc_gate,
+     meta: gpt-6-luna, worker: gpt-6-luna}
+  - {id: cpa_smoke_batch3_claude-haiku-5.5, stage: cpa_smoke, group: arc_gate,
+     meta: claude-haiku-5.5, worker: gpt-5.6-luna, n_generation: 3, proposals_per_round: 3}
+
+  # A2 references on the 60 test tasks, twice (the re-run noise floor): stock code CoT
+  # and the three validated one-call controls. The seeds are tested in every search cell.
+  - id: "cpa_reftest_arc_{worker}"
+    stage: cpa_test
+    group: arc_controls
+    condition: test_archive
+    meta: null
+    worker: "{worker}"
+    domain: arc
+    test_agents: &arc_references
+      seeds: [Chain-of-Thought]
+      controls: [Direct-Grid CoT, Bare Direct Grid, Format-Explicit Code CoT]
+  - {id: "cpa_reftest_arc_{worker}_rerun", stage: cpa_test, group: arc_controls, condition: test_archive,
+     meta: null, worker: "{worker}", domain: arc, test_agents: *arc_references}
+  # A3 compute controls: five independent samples with a whole-grid plurality vote.
+  - {id: "cpa_votetest_arc_{worker}", stage: cpa_test, group: arc_controls, condition: test_archive,
+     meta: null, worker: "{worker}", domain: arc,
+     test_agents: {controls: ["Code Sample Vote (5)", "Direct-Grid Sample Vote (5)"]}}
+  # A3 attribution: every search's selected design with the worker disabled (no credits).
+  - id: "cpa_attrib_arc_{worker}"
+    stage: cpa_test
+    group: arc_attrib
+    condition: test_archive
+    meta: null
+    worker: "{worker}"
+    domain: arc
+    worker_disabled: true
+    max_credits: 5
+    test_agents:
+      selected_of: ["cpa_seq_claude-haiku-5.5_arc_{worker}_a", "cpa_seq_claude-haiku-5.5_arc_{worker}_b",
+                    "cpa_seq_gpt-6-luna_arc_{worker}_a", "cpa_seq_gpt-6-luna_arc_{worker}_b",
+                    "cpa_batch3_claude-haiku-5.5_arc_{worker}_a", "cpa_batch3_claude-haiku-5.5_arc_{worker}_b",
+                    "cpa_batch3_gpt-6-luna_arc_{worker}_a", "cpa_batch3_gpt-6-luna_arc_{worker}_b"]
+    after: "cpa_seq_claude-haiku-5.5_arc_{worker}_a,cpa_seq_claude-haiku-5.5_arc_{worker}_b,cpa_seq_gpt-6-luna_arc_{worker}_a,cpa_seq_gpt-6-luna_arc_{worker}_b,cpa_batch3_claude-haiku-5.5_arc_{worker}_a,cpa_batch3_claude-haiku-5.5_arc_{worker}_b,cpa_batch3_gpt-6-luna_arc_{worker}_a,cpa_batch3_gpt-6-luna_arc_{worker}_b"
+
+  # A3 secondary, subject to the budget gate: random recombination (no designer).
+  - {id: "cpa_random_arc_{worker}", stage: cpa_random, group: arc_secondary,
+     condition: random_recombination, meta: null, worker: "{worker}", domain: arc,
+     after: "cpa_seeds_arc_{worker}"}
+  # Worker effort, no search: CoT, the direct-grid control and each designer's
+  # validation-best sequential design, at low and at high effort.
+  - id: "cpa_effort_arc_{worker}_low"
+    stage: cpa_test
+    group: arc_secondary
+    condition: test_archive
+    meta: null
+    worker: "{worker}"
+    domain: arc
+    worker_reasoning_effort: low
+    test_agents: &arc_effort_agents
+      best_of: [["cpa_seq_claude-haiku-5.5_arc_{worker}_a", "cpa_seq_claude-haiku-5.5_arc_{worker}_b"],
+                ["cpa_seq_gpt-6-luna_arc_{worker}_a", "cpa_seq_gpt-6-luna_arc_{worker}_b"]]
+      seeds: [Chain-of-Thought]
+      controls: [Direct-Grid CoT]
+    after: &arc_seq_cells "cpa_seq_claude-haiku-5.5_arc_{worker}_a,cpa_seq_claude-haiku-5.5_arc_{worker}_b,cpa_seq_gpt-6-luna_arc_{worker}_a,cpa_seq_gpt-6-luna_arc_{worker}_b"
+  - {id: "cpa_effort_arc_{worker}_high", stage: cpa_test, group: arc_secondary, condition: test_archive,
+     meta: null, worker: "{worker}", domain: arc, worker_reasoning_effort: high,
+     test_agents: *arc_effort_agents, after: *arc_seq_cells}
+  # Transfer: the same two designs under the other two workers, with their references.
+  - id: "cpa_transfer_arc_{transfer_workers[0]}"
+    stage: cpa_test
+    group: arc_secondary
+    condition: test_archive
+    meta: null
+    worker: "{transfer_workers[0]}"
+    domain: arc
+    test_agents: &arc_transfer_agents
+      best_of: [["cpa_seq_claude-haiku-5.5_arc_{worker}_a", "cpa_seq_claude-haiku-5.5_arc_{worker}_b"],
+                ["cpa_seq_gpt-6-luna_arc_{worker}_a", "cpa_seq_gpt-6-luna_arc_{worker}_b"]]
+      seeds: [Chain-of-Thought, Self-Consistency with Chain-of-Thought]
+      controls: [Direct-Grid CoT, Format-Explicit Code CoT]
+    after: *arc_seq_cells
+  - {id: "cpa_transfer_arc_{transfer_workers[1]}", stage: cpa_test, group: arc_secondary,
+     condition: test_archive, meta: null, worker: "{transfer_workers[1]}", domain: arc,
+     test_agents: *arc_transfer_agents, after: *arc_seq_cells}
+
+  # ---------------------------------------------------------------------------------
+  # Designer x worker crossover (experimental_plan_copilot_crossover.md). The screen and
+  # search matrices are above. Groups, in order: xover_gate (by hand), xover_splits,
+  # xover_screen, then xover_search with xover_controls, then xover_search_b.
+  # ---------------------------------------------------------------------------------
+
+  # Gate: Claude Sonnet 5.5 as a designer (never used as one before), on both domains.
+  - {id: cpx_smoke_drop_claude-sonnet-5.5, stage: cpx_smoke_drop, group: xover_gate,
+     meta: claude-sonnet-5.5, worker: claude-haiku-5.5}
+  - {id: cpx_smoke_arc_claude-sonnet-5.5, stage: cpx_smoke_arc, group: xover_gate,
+     meta: claude-sonnet-5.5, worker: claude-haiku-5.5}
+  # Amendment 1 re-probe: Claude Haiku 5.5 as designer and Claude Sonnet 5.5 as worker.
+  - {id: cpx_smoke_drop_claude-haiku-5.5_for_claude-sonnet-5.5, stage: cpx_smoke_drop, group: xover_gate,
+     meta: claude-haiku-5.5, worker: claude-sonnet-5.5, max_credits: 200}
+  # Is Claude Haiku 5.5 usable as a designer while its worker replies are filtered?
+  - {id: cpx_smoke_drop_claude-haiku-5.5_for_gpt-6-luna, stage: cpx_smoke_drop, group: xover_gate2,
+     meta: claude-haiku-5.5, worker: gpt-6-luna}
+  # DROP-hard construction: the held-out reference on the whole pool, two passes.
+  - {id: cpx_ref_drop_pool_gpt-5.6-luna, stage: cpx_ref_pool, group: xover_splits, condition: test_archive,
+     meta: null, worker: gpt-5.6-luna, test_agents: {agents: [*format_cot_agent]}}
+  # Screen: the DROP format control on the validation questions, 5 passes.
+  - {id: cpx_dvalctrl_drophard_gpt-6-luna, stage: cpx_dvalctrl, group: xover_screen, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: {agents: [*format_cot_agent]}}
+  - {id: cpx_dvalctrl_drophard_claude-sonnet-5.5, stage: cpx_dvalctrl, group: xover_screen, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, test_agents: {agents: [*format_cot_agent]}}
+  # Controls on test: CoT and the format controls, twice (the re-run noise floor).
+  - {id: cpx_dref_drophard_gpt-6-luna, stage: cpx_dtest, group: xover_controls, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: *cot_and_format_control}
+  - {id: cpx_dref_drophard_gpt-6-luna_rerun, stage: cpx_dtest, group: xover_controls, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: *cot_and_format_control}
+  - {id: cpx_dref_drophard_claude-sonnet-5.5, stage: cpx_dtest, group: xover_controls, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, test_agents: *cot_and_format_control}
+  - {id: cpx_dref_drophard_claude-sonnet-5.5_rerun, stage: cpx_dtest, group: xover_controls, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, test_agents: *cot_and_format_control}
+  - {id: cpx_aref_archard_gpt-6-luna, stage: cpx_atest, group: xover_controls, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: *arc_references}
+  - {id: cpx_aref_archard_gpt-6-luna_rerun, stage: cpx_atest, group: xover_controls, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: *arc_references}
+  - {id: cpx_aref_archard_claude-sonnet-5.5, stage: cpx_atest, group: xover_controls, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, test_agents: *arc_references, enabled: false}
+  - {id: cpx_aref_archard_claude-sonnet-5.5_rerun, stage: cpx_atest, group: xover_controls, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, test_agents: *arc_references, enabled: false}
+  # Random recombination of the seeds, no designer, GPT-6 Luna worker, 15 designs.
+  - {id: cpx_drandom_drophard_gpt-6-luna, stage: cpx_dsearch, group: xover_controls,
+     condition: random_recombination, meta: null, worker: gpt-6-luna,
+     after: cpx_dseeds_drophard_gpt-6-luna}
+  - {id: cpx_arandom_archard_gpt-6-luna, stage: cpx_asearch, group: xover_controls,
+     condition: random_recombination, meta: null, worker: gpt-6-luna,
+     after: cpx_aseeds_archard_gpt-6-luna}
+  # Attribution: every ARC search's selected design with the worker disabled (no credits).
+  - id: cpx_aattrib_archard_gpt-6-luna
+    stage: cpx_atest
+    group: xover_attrib
+    condition: test_archive
+    meta: null
+    worker: gpt-6-luna
+    worker_disabled: true
+    max_credits: 5
+    test_agents:
+      selected_of: [cpx_a_claude-sonnet-5.5_for_gpt-6-luna_a, cpx_a_claude-sonnet-5.5_for_gpt-6-luna_b, cpx_a_claude-haiku-5.5_for_gpt-6-luna_a, cpx_a_claude-haiku-5.5_for_gpt-6-luna_b, cpx_a_gpt-6-luna_for_gpt-6-luna_a, cpx_a_gpt-6-luna_for_gpt-6-luna_b]
+    after: "cpx_a_claude-sonnet-5.5_for_gpt-6-luna_a,cpx_a_claude-sonnet-5.5_for_gpt-6-luna_b,cpx_a_claude-haiku-5.5_for_gpt-6-luna_a,cpx_a_claude-haiku-5.5_for_gpt-6-luna_b,cpx_a_gpt-6-luna_for_gpt-6-luna_a,cpx_a_gpt-6-luna_for_gpt-6-luna_b"
+  # Amendment 3: each worker's seeds tested once on test; experiments/local/seed_share.py
+  # copies the results into every search of that worker before its test phase.
+  - {id: cpx_dseedtest_drophard_claude-sonnet-5.5, stage: cpx_dtest, group: xover_seedtest, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, max_workers: 128, max_concurrency: 128, max_credits: 6000,
+     test_agents: {seeds: [Chain-of-Thought, Self-Consistency with Chain-of-Thought, Self-Refine (Reflexion),
+                           LLM Debate, Step-back Abstraction, Quality-Diversity, Dynamic Assignment of Roles]}}
+  - {id: cpx_aseedtest_archard_gpt-6-luna, stage: cpx_atest, group: xover_seedtest, condition: test_archive,
+     meta: null, worker: gpt-6-luna, max_workers: 128, max_concurrency: 128, max_credits: 2000,
+     test_agents: {seeds: [Chain-of-Thought, Self-Consistency with Chain-of-Thought, Self-Refine (Reflexion),
+                           LLM Debate, Quality-Diversity]}}

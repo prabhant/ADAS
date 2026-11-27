@@ -169,6 +169,10 @@ def test_helpers(check):
           == "overflow", "overflow classified")
     kind, message = classify_backend_error(Exception("context window exceeded"))
     check("maximum context length" in message, "overflow message carries RoleClient's marker")
+    check(classify_backend_error(Exception(
+        "Session error: Execution failed: Request exceeds the model's prompt budget after reserving "
+        "output (289012 tokens; limit 272000)."))[0] == "overflow",
+          "Copilot's prompt-budget refusal is an overflow, not retried (2026-11-26)")
     check(classify_backend_error(Exception("HTTP 429 Too Many Requests"))[0] == "rate_limit", "429")
     check(classify_backend_error(Exception("Not authenticated. Please authenticate first."))[0] == "fatal",
           "auth failure is fatal")
@@ -324,6 +328,37 @@ def test_retries(check, workdir):
         reply = client("worker", urls["worker"], WORKER).chat_json([{"role": "user", "content": "q"}])
         check(reply == {"answer": "1"} and outage["n"] == 7,
               "with max_retries=1, the retry budget carries the call through six failures")
+    finally:
+        stop(gateway, servers)
+
+    print("\n=== replies withheld by the provider's content filter ===")
+    filtered = {"n": 0}
+
+    def withheld(handle, prompt, schema):
+        filtered["n"] += 1
+        event = usage(WORKER, 900, 0)
+        event.finish_reason = "content_filter"
+        if "always" in prompt or filtered["n"] == 1:
+            # What the runtime returns: a placeholder in place of the withheld reply.
+            return TurnResult(content="The model returned no content because the response was blocked "
+                                      "by content filtering.", usage=[event])
+        return TurnResult(content='{"answer": "1"}', usage=[usage(WORKER)])
+
+    gateway, backend, servers, urls = start(withheld, workdir, "filtered")
+    try:
+        reply = client("worker", urls["worker"], WORKER).chat_json([{"role": "user", "content": "q"}])
+        check(reply == {"answer": "1"} and filtered["n"] == 2, "an empty filtered reply is retried, then served")
+        try:
+            client("worker", urls["worker"], WORKER).chat_json([{"role": "user", "content": "always"}])
+            failed = None
+        except Exception as exc:  # noqa: BLE001 - the HTTP error surfaces as the client's exception
+            failed = exc
+        lines = ledger_lines(gateway)
+        check(failed is not None and "content filter" in str(failed) and filtered["n"] == 5,
+              "a reply withheld on every attempt fails loudly instead of scoring as an empty answer")
+        check([l["error"] is not None and l["error"].startswith("content_filter") for l in lines]
+              == [True, False, True, True, True] and gateway.counters["content_filtered"] == 4,
+              "every withheld reply is a ledger error, and counted")
     finally:
         stop(gateway, servers)
 
@@ -488,6 +523,13 @@ def test_shared_pacing(check, workdir):
     check(SharedPacer(pace_dir, {"all": 500}).group_for("other", families) == "all"
           and SharedPacer(pace_dir, {"all": 500, "fam_b": 50}).group_for(META, families) == "fam_b",
           "unlisted models fall back to the account-wide `all` group")
+    check(SharedPacer(pace_dir, {"all": 500, WORKER: 50}).groups_for(WORKER, families) == [WORKER, "all"]
+          and SharedPacer(pace_dir, {"all": 500}).groups_for(WORKER, families) == ["all"]
+          and pacer.groups_for(WORKER, families) == ["fam_a"],
+          "a model with its own rate also draws from `all`, once")
+    weighted = SharedPacer(os.path.join(workdir, "pace_w"), {"all": 600}, {WORKER: 3})
+    first, second = weighted.reserve("all", 3), weighted.reserve("all", 1)
+    check(first == 0.0 and 0.25 < second <= 0.3, f"a weight-3 call holds three slots (next wait {second:.3f} s)")
     check(parse_rates("openai=600, anthropic=350,bad=0") == {"openai": 600.0, "anthropic": 350.0},
           "pace rates parse; zero rates are dropped")
     one = start(instant, workdir, "shared1", pacer=SharedPacer(pace_dir, {"fam_a": 600, "fam_b": 600}),

@@ -1026,6 +1026,55 @@ tables in findings_copilot.md.
   max_retry_wait 3000 s (lid-close outages, no failed calls), run_cell
   --max_calls_per_minute; stop a cell with SIGINT, not SIGTERM. Spend 8,724 credits total.
   Nothing committed. NEXT (optional): more designers from the reserve, the hybrid arm.
+- 2026-10-30: GPT-6 Luna replication (pre-registered in experimental_plan_copilot.md),
+  findings in findings_copilot_luna.md. New: shared account pace across gateways
+  (SharedPacer, pace_rates {all: 550}; the rate limit is per account), tagged designer
+  sessions, thread-local instrumentation, _drop/search.py --proposals_per_round (batch
+  rounds), run_parallel.py (after: deps, .cell_done.json), replication_report.py;
+  run_cell.py treats SIGTERM like SIGINT. Offline suites green. 20 cells in 7.7 h,
+  241k calls, 1,019 rate-limit errors (not billed), 0 failed worker calls; 3,824 credits
+  + 66 gate; campaign total 12,613. Results: 8/8 searches beat SC (+5.9 to +25.4), 0/8 beat
+  format-CoT 94.0% (best -0.2/-0.7); Haiku-for-Luna 90-94% in 3/4, Luna-for-Luna 75-81%
+  (rarely writes the format instruction); batch K=3 no detectable loss, 2-3x faster;
+  random 0/40 above best seed. Nothing committed.
+- 2026-11-24: designer x worker crossover (experimental_plan_copilot_crossover.md), on
+  branch designer-crossover in worktree ../ADAS-crossover (main merged with
+  copilot-experiments; results root symlinked to ADAS/experiments/results_copilot).
+  New: experiments/local/crossover_splits.py (DROP-hard pool, reference, audit, build;
+  ARC-hard v1 and relabelled v2), DROP --seed_cache_tag and split files used whole,
+  run_cell data paths and baseline_cell_prefix, gateway fails content-filtered empty
+  replies (HTTP 422, ledger error, counter). Offline suites green.
+  Wave 1 (03:46): DROP pool reference done (GPT-5.6 Luna format-CoT x2 on 7,772 unused
+  questions: mean F1 92.75%, 377 below 0.5, 1,124 below 1.0). Void: Copilot's content
+  filter withheld Claude worker replies (Haiku 100% of code calls on ARC-hard v1, 78% on
+  stock DROP; Sonnet calls hung), scored as empty answers; cells moved to _void_v1_*.
+  Sonnet as ARC worker dropped (6.6 credits/call). Spend 8,016 credits of 200,000
+  (campaign 21,553). BLOCKED: Copilot login expired ~14:18 ("Not authenticated").
+  NEXT after `copilot` /login: re-probe the filter (plan Amendment 1), then
+  `crossover_splits.py drop-audit` and `drop-build`, set seed_cache_tag in cpx_drophard,
+  then groups xover_screen, xover_search + xover_controls.
+- 2026-11-24/25: crossover running (plan Amendments 2 and 3). Copilot withholds every
+  Claude Haiku 5.5 reply that asks for JSON (worker unusable; designer fine), so GPT-6 Luna
+  is the weaker worker; Sonnet worker on DROP only. DROP-hard v1 built (GPT-6.1 Sol audit
+  at mean F1 < 1.0: 807 of 1,124 kept; 428 sampled, tag drophard-134db743-v1). Screen:
+  DROP-hard Luna CoT 56.9%, best fixed 68.8% (format-CoT); Sonnet CoT 68.7%, best 74.5%;
+  ARC-hard v2 Luna CoT 65.0%, best 83.3% (Self-Refine): all unsaturated. Gateway: filtered
+  replies (placeholder text, 0 output tokens) fail with 422; pacer also spends from `all`
+  with weights (Sonnet 3), rates all=340, claude-sonnet-5.5=110. seed_share.py copies each
+  worker's seed test results into searches not yet testing. 2026-11-25 ~14:00-17:30: an
+  outage (transient errors), then "400 model is not supported" halted the Sonnet cells;
+  run_sonnet_resume.sh (in _xover_logs) resumes them. Drivers: drop_luna_search.log,
+  arc_luna_search.log, sonnet_resume.log, seed_share.log under results_copilot/_xover_logs.
+  Report: experiments/local/crossover_report.py report.
+- 2026-11-26: crossover complete. The last ARC-hard searches ended at 16:51; the
+  worker-disabled attribution cell (cpx_aattrib_archard_gpt-6-luna, 0 credits) scored 0 of
+  142 for all six selected designs. ARC-hard v2 test (control 71.8%): Sonnet for Luna
+  90.8/86.6%, Haiku for Luna 83.8/84.5%, Luna for Luna 92.3/83.1%, random 81.7%; Sonnet
+  minus Haiku +4.6 [+0.7, +8.8], Sonnet minus Luna +1.1 [-2.1, +4.2]. DROP-hard unchanged
+  (2x2 designer +3.3, worker +8.2, interaction +4.7). Study ledgers: 93,424 credits
+  (85,490 reported cells, 7,621 void, 313 probes/audit), campaign 106,961. Findings:
+  findings_copilot_crossover.md; report and screen under
+  results_copilot/_analysis/crossover/.
 
 ### 2026-11-09 - merge 33a9443 left conflict markers; fixed. batch15 prepared (reviewer controls)
 
