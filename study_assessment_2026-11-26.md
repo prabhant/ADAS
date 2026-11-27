@@ -1,7 +1,7 @@
 ---
 title: ADAS study and designer-crossover assessment
 description: Synthesis of changes on the designer-crossover branch and evidence-backed answers to seven core research questions across the open-model and Copilot SDK campaigns
-ms.date: 2026-11-26
+ms.date: 2026-11-27
 ms.topic: reference
 ---
 
@@ -12,6 +12,7 @@ ms.topic: reference
 * Repository: `prabhant/ADAS`
 * Branches inspected: `main` (`555ca7e`), `copilot-experiments` (`cecd43b`), and `designer-crossover` (`c15bad1`, plus uncommitted edits and completed results in the `../ADAS-crossover` worktree)
 * Scope of request: Review all changes on the `designer-crossover` branch, assess the combined study findings across open vLLM models (MMLU, MGSM, DROP, ARC, batch 15 controls) and GitHub Copilot SDK models (Phases 0 to 3, GPT-6 Luna replication, ARC screen, and DROP-hard / ARC-hard v2 crossover), and answer seven targeted questions
+* Updated 2026-11-27: `designer-crossover` (`3f5035f`) is merged into `main` (`1f568a9`), the ARC-hard worker-disabled attribution has run, and [findings_copilot_crossover.md](findings_copilot_crossover.md) is complete. Statements below that this changed are corrected in place.
 
 ## Summary of changes on `designer-crossover`
 
@@ -25,7 +26,7 @@ The `designer-crossover` branch adds 8 commits (32 files, +7,563 / -205 lines) o
 
 ### Crossover headline numbers (complete, 16 searches)
 
-Total active crossover spend across `cpx_*` cells is 85,490 credits (plus 8,016 credits in voided wave 1; overall Copilot campaign spend is 106,961 credits).
+Total active crossover spend across `cpx_*` cells is 85,490 credits (plus 7,621 credits in voided cells and 313 in probes and the DROP-hard audit, 93,424 in all; overall Copilot campaign spend is 106,961 credits).
 
 | Split | Designer | Worker | Rep a test | Rep b test | Mean test | vs best seed (a / b) | vs one-call control (a / b) |
 |-------|----------|--------|------------|------------|-----------|----------------------|-----------------------------|
@@ -38,7 +39,7 @@ Total active crossover spend across `cpx_*` cells is 85,490 credits (plus 8,016 
 | ARC-hard v2 | Haiku 5.5 | GPT-6 Luna | 83.8% | 84.5% | 84.2% | +1.4 / +2.1 | +12.0* / +12.7* |
 | ARC-hard v2 | GPT-6 Luna | GPT-6 Luna | 92.3% | 83.1% | 87.7% | +9.9* / +0.7 | +20.4* / +11.3* |
 
-References on test: DROP-hard format-CoT is 68.0% / 70.9% (Luna) and 76.2% / 77.0% (Sonnet); ARC-hard v2 Format-Explicit Code CoT is 71.8% / 71.8% (Luna), and random recombination is 61.6% (DROP-hard) and 81.7% (ARC-hard v2). Asterisks mark 95% bootstrap CIs excluding 0. All six ARC-hard selections have 0 zero-worker-call runs (3.2 to 9.1 worker calls/run), and inspecting the top two designs confirms they genuinely orchestrate the worker (dihedral test-time augmentation in Luna rep a; leave-one-out cross-validation in Sonnet rep a). The formal `--worker_disabled` attribution cell (`cpx_aattrib_archard_gpt-6-luna`) has not yet been run.
+References on test: DROP-hard format-CoT is 68.0% / 70.9% (Luna) and 76.2% / 77.0% (Sonnet); ARC-hard v2 Format-Explicit Code CoT is 71.8% / 71.8% (Luna), and random recombination is 61.6% (DROP-hard) and 81.7% (ARC-hard v2). Asterisks mark 95% bootstrap CIs excluding 0. All six ARC-hard selections have 0 zero-worker-call runs (3.2 to 9.1 worker calls/run), and inspecting the top two designs confirms they genuinely orchestrate the worker (dihedral test-time augmentation in Luna rep a; leave-one-out cross-validation in Sonnet rep a). The formal `--worker_disabled` attribution cell (`cpx_aattrib_archard_gpt-6-luna`, run 2026-11-26 at 0 credits) confirms this: all six selections complete every task run without crashing and score 0 of 142 without the worker. One caveat applies to the best design: `Dihedral-Frame Equivariant Synthesis` poses each task in all eight rotations and reflections, and one of them undoes the dihedral half of ARC-hard v2's per-task relabelling (colours stay permuted), so part of its 92.3% may come from recall of the public task rather than from the augmentation itself.
 
 ## Answers to the seven questions
 
@@ -94,7 +95,7 @@ The core conclusions agree across both arms; three apparent divergences trace ba
 
 * Broad convergence: answer-format compliance accounts for large apparent gaps in both arms (27% unparseable answers on Mistral MMLU; 2 to 9% Python-dict replies on Haiku before repair; +12 to +24 F1 format-CoT on Copilot DROP); hand-designed seeds add near zero on native-reasoning models (-0.1 mean across 72 Copilot seed runs; -0.2 for native MGSM Debate); genuine algorithmic search wins appear on unsaturated ARC (Phi-4 open ARC and Luna ARC-hard v2); replicate/re-run noise is large in both arms.
 * Divergence 1 (DROP format-CoT vs search): on Copilot stock DROP, format-CoT adds +12 to +24 F1 and beats or ties every searched design; on open DROP with Mistral-7B (batch 15 control), format-CoT adds only +1.2 [-2.1, +4.4] F1 and `Qwen3.5-27B`'s design beats it by +5.0 [+1.5, +8.5]. This reflects worker capability rather than harness differences: Mistral-7B genuinely struggles with reading/arithmetic, whereas hosted models already reason well enough on stock DROP that formatting is the only bottleneck. Once Copilot models are tested on harder questions (`DROP-hard`), `Sonnet-for-Sonnet` beats format-CoT by +5.9/+6.6 F1 as well.
-* Divergence 2 (worker-free code shortcuts on ARC): on open ARC with weak Phi-4 (11% CoT), `gpt-oss-120b` wrote a deterministic DSL that solved 7 of 60 test tasks without calling the worker; on Copilot ARC-hard v2 with stronger Luna (68 to 72% CoT), all 6 selected designs called the worker on 100% of test runs and relied on worker-synthesized code (though the formal `--worker_disabled` attribution run is still pending).
+* Divergence 2 (worker-free code shortcuts on ARC): on open ARC with weak Phi-4 (11% CoT), `gpt-oss-120b` wrote a deterministic DSL that solved 7 of 60 test tasks without calling the worker; on Copilot ARC-hard v2 with stronger Luna (68 to 72% CoT), all 6 selected designs called the worker on 100% of test runs and relied on worker-synthesized code (with the worker disabled, all 6 score 0 of 142).
 * Divergence 3 (operational failure modes): local vLLM runs suffered context-window overflows (32k to 65k) and 4k-JSON truncation artifacts (batch 11 ARC), while Copilot runs had near-100% code-generation validity but suffered provider-side harness shifts (`Claude Opus 5.5` rejecting worker prompts, `Claude Haiku 5.5` suddenly content-filtering 100% of JSON worker replies in November 2026, `Claude Sonnet 5.5` making a hidden billed `claude-sonnet-5` pre-call, and ignored `max_tokens`).
 
 ### 7. Does benchmark saturation play a role here as well
@@ -103,10 +104,12 @@ Yes. Benchmark saturation is one of the central findings of the entire study and
 
 * Three of four classic ADAS domains are saturated for modern lightweight models: on Copilot, MGSM CoT sits at 91 to 93%, MMLU at 94 to 96%, GPQA Diamond at 85 to 89%, stock ARC at 92 to 98% (one-call format-explicit code CoT; 98 to 100% seeds), and stock DROP at 94 to 95% (format-CoT). Open reasoning models show the same ceiling (MGSM native CoT 90.5%, native ARC CoT up to 90% on Qwen3.5-27B, MMLU CoT 85 to 93%).
 * Saturation causes two distortions: ceiling compression hides real effects (on stock DROP, upgrading to `Sonnet 5.5` or `GPT-6.1 Sol`, raising reasoning effort, or searching for 30 generations all hit the same ~95% wall), and artificial headroom masquerades as scaffolding value (4k-JSON truncation created +17 to +28 pt "scaffold gains" on open ARC that disappeared once native reasoning was enabled; string-format mismatch created +13 to +25 pt "ADAS gains" on stock DROP that a one-line prompt matched).
-* Removing saturation changed the experimental outcomes immediately: on audited `DROP-hard` (68 to 76% format-CoT), `Sonnet-for-Sonnet` achieved the first clear Copilot win over format-CoT (+5.9 / +6.6 F1) and exposed the +4.7 designer x worker interaction; on relabelled `ARC-hard v2` (71.8% one-call), search unlocked +11 to +20 pt gains over single-call controls and discovered genuinely effective test-time algorithms (`Dihedral-Frame Equivariant Synthesis` 92.3%, `Leave-One-Out Validated Cross-Pollination Consensus` 90.8%).
+* Removing saturation changed the experimental outcomes immediately: on audited `DROP-hard` (68 to 76% format-CoT), `Sonnet-for-Sonnet` achieved the first clear Copilot win over format-CoT (+5.9 / +6.6 F1) and exposed the +4.7 designer x worker interaction; on relabelled `ARC-hard v2` (71.8% one-call), search unlocked +11 to +20 pt gains over single-call controls and discovered genuinely effective test-time algorithms (`Dihedral-Frame Equivariant Synthesis` 92.3%, subject to the relabelling caveat above; `Leave-One-Out Validated Cross-Pollination Consensus` 90.8%).
 
 ## Open verification items
 
-* Run the registered ARC-hard worker-disabled attribution cell (`cpx_aattrib_archard_gpt-6-luna`) to confirm 0% worker-free accuracy formally for all six ARC-hard selections.
-* Complete the remaining DROP-hard worker-free checks (blocked previously by organization content-exclusion policy on the split file) and populate the pending ARC-hard / spend sections in `../ADAS-crossover/findings_copilot_crossover.md`.
+* Done 2026-11-26: the ARC-hard worker-disabled attribution cell (`cpx_aattrib_archard_gpt-6-luna`) scores 0 of 142 for all six selections.
+* Done 2026-11-27: the ARC-hard and spend sections of [findings_copilot_crossover.md](findings_copilot_crossover.md) are filled in, and the study is merged into `main`.
+* Still open: the remaining DROP-hard worker-free checks, blocked by the organization's content-exclusion policy on the split file. Five of the eleven DROP-hard search cells (ten searches and random recombination) were checked: 0 of 35 seeds and 0 of 75 designs score without the worker.
+* Separating the dihedral augmentation's value from undoing ARC-hard v2's relabelling would need a control that withholds the inverse frame (for example, the same design restricted to the seven non-inverting frames on each task).
 * Check whether batch 15's pending blind stock-format MGSM control (`pmg_qwen3.5-35b-a3b_stock`) has finished on Snellius.

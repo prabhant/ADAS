@@ -135,8 +135,10 @@ the lid open: the runner holds `caffeinate -s`, which prevents idle sleep only o
 AC, and closing the lid still sleeps the machine. To stop a cell, press Ctrl+C (or
 send SIGINT or SIGTERM), which also stops its gateway and search; `--max_calls_per_minute N`
 overrides the cell's pace on the next run. Results are in
-[findings_copilot.md](findings_copilot.md), and for the GPT-6 Luna replication in
-[findings_copilot_luna.md](findings_copilot_luna.md).
+[findings_copilot.md](findings_copilot.md), for the GPT-6 Luna replication in
+[findings_copilot_luna.md](findings_copilot_luna.md), for ARC in
+[findings_copilot_arc.md](findings_copilot_arc.md), and for the designer x worker
+crossover in [findings_copilot_crossover.md](findings_copilot_crossover.md).
 
 To run several cells at once, use the parallel driver. Cells wait for the cells in
 their `after:` list, and every gateway draws call starts from one account-wide pace
@@ -163,6 +165,27 @@ writes `selection_arc` only when a worker qualifies. Its results are in
 python experiments/local/run_parallel.py --group arc_gate
 python experiments/local/run_parallel.py --group arc_screen --run_cell_args --pace_rates all=200
 python experiments/local/arc_report.py screen --write
+```
+
+The designer x worker crossover
+([experimental_plan_copilot_crossover.md](experimental_plan_copilot_crossover.md))
+pairs Claude Sonnet 5.5, Claude Haiku 5.5 and GPT-6 Luna as designers with GPT-6 Luna
+and Claude Sonnet 5.5 as workers. It runs on two splits where no fixed agent is near the
+ceiling, DROP-hard and a relabelled ARC-hard. Both are committed under `dataset/` and
+were built by `experiments/local/crossover_splits.py`. Copilot currently withholds
+Claude Haiku 5.5 replies that ask for JSON, so Haiku can design but cannot be a worker.
+Each worker's seeds are tested once and copied into its searches by `seed_share.py`,
+which runs next to the searches until they reach their test phase. Results are in
+[findings_copilot_crossover.md](findings_copilot_crossover.md).
+
+```bash
+python experiments/local/run_parallel.py --group xover_screen
+python experiments/local/crossover_report.py screen
+python experiments/local/run_parallel.py --group xover_search --group xover_controls --group xover_seedtest
+python experiments/local/seed_share.py --every 300   # second terminal, while the searches run
+python experiments/local/run_parallel.py --group xover_attrib
+python experiments/local/crossover_status.py
+python experiments/local/crossover_report.py report
 ```
 
 > [!WARNING]

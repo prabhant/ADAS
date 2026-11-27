@@ -1,7 +1,7 @@
 ---
 title: ADAS on GitHub Copilot models, findings
 description: Results of the Copilot SDK arm of the ADAS study, Phases 0 to 3 (feasibility and cost, worker and domain screen, designer runs, and the controls that explain them)
-ms.date: 2026-10-29
+ms.date: 2026-11-27
 ms.topic: reference
 ---
 
@@ -41,6 +41,12 @@ table: `python experiments/local/screen_report.py`. Search-cell panel tables:
 
 The pre-registered replication with GPT-6 Luna as the worker (two designers, sequential
 and batch search) is reported in [findings_copilot_luna.md](findings_copilot_luna.md).
+The ARC study is in [findings_copilot_arc.md](findings_copilot_arc.md). The designer x
+worker crossover, which repeats the designer question on unsaturated DROP-hard and
+ARC-hard splits with Claude Sonnet 5.5 as a designer and worker, is in
+[findings_copilot_crossover.md](findings_copilot_crossover.md). On DROP-hard it gives the
+first Copilot designs that beat format-CoT (Claude Sonnet 5.5 designing for itself, +5.9
+and +6.6 points).
 
 ## Phase 0: what a Copilot call is and costs
 

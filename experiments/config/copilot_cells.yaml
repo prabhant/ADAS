@@ -598,8 +598,9 @@ cells:
 
   # ---------------------------------------------------------------------------------
   # Designer x worker crossover (experimental_plan_copilot_crossover.md). The screen and
-  # search matrices are above. Groups, in order: xover_gate (by hand), xover_splits,
-  # xover_screen, then xover_search with xover_controls, then xover_search_b.
+  # search matrices are above. Groups, in order: xover_gate and xover_gate2 (by hand),
+  # xover_splits, xover_screen, then xover_search with xover_controls and xover_seedtest
+  # (and seed_share.py alongside), then xover_attrib. xover_search_b holds disabled cells.
   # ---------------------------------------------------------------------------------
 
   # Gate: Claude Sonnet 5.5 as a designer (never used as one before), on both domains.

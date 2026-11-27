@@ -1075,6 +1075,11 @@ tables in findings_copilot.md.
   (85,490 reported cells, 7,621 void, 313 probes/audit), campaign 106,961. Findings:
   findings_copilot_crossover.md; report and screen under
   results_copilot/_analysis/crossover/.
+- 2026-11-27: designer-crossover merged into main (1f568a9). One conflict:
+  findings_copilot_luna.md was added on both sides; kept main's 2026-11-24 rewrite. Offline
+  suites green on the merge (copilot_gateway_test, copilot_e2e, search_e2e drop and arc).
+  README, findings_copilot.md and study_assessment_2026-11-26.md now point to the crossover
+  findings. The ../ADAS-crossover worktree is no longer needed.
 
 ### 2026-11-09 - merge 33a9443 left conflict markers; fixed. batch15 prepared (reviewer controls)
 
