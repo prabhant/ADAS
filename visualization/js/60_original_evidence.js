@@ -166,9 +166,10 @@ function renderTransfer() {
 // ---- 09 Evidence --------------------------------------------------------------------------
 function renderEvidence() {
   const snapshot = clear($("#evidence-snapshot"));
-  [["Written findings (findings.md)", "through 2026-10-30 (ARC panel)"], ["Run log (RUNLOG.md)", "through 2026-11-11"],
-    ["Copilot findings / Luna report", "2026-10-29 / 2026-11-02"], ["Latest data commit", DATA.meta.dataCommit],
-    ["DROP panel (batch 14)", "Run log + archives; not yet in findings.md"], ["Batch 15 controls", "A, A2, B reported · C queued"],
+  [["Written findings (findings.md)", "through 2026-10-30 (ARC panel)"], ["Run log (RUNLOG.md)", "through 2026-11-27 (crossover merged)"],
+    ["Copilot findings / Luna report", "2026-11-27 / 2026-11-24"], ["Crossover findings", "2026-11-26 · 16 searches recomputed and checked against the written tables"],
+    ["Study assessment (seven questions)", "2026-11-26, updated 2026-11-27"], ["Latest data commit", DATA.meta.dataCommit],
+    ["DROP panel (batch 14)", "Run log + archives; not yet in findings.md"], ["Batch 15 controls", "A, A2, B reported · C (stock designer) still unconfirmed"],
     ["Runtime call logs", "Not kept: diagrams are static"],
     ["Similarity embeddings", "Local models: gte-modernbert-base, all-MiniLM-L6-v2"], ["Page built", DATA.meta.built]].forEach(([label, value]) => {
     const pair = el("div", null, "stat-pair");
@@ -177,10 +178,10 @@ function renderEvidence() {
   });
   const questions = [
     ["Q7", "What do the agents look like?", "Answered descriptively", "Every searched design is drawn from code. Ensembles, critique and debate dominate; designers also write answer-format rules (Copilot), ARC program searches (gpt-oss-120b) and answer-first field orders that silently break."],
-    ["Q8", "Does designer size change design character?", "Descriptive, size effect unresolved", "Designers carry a style you can recognise from their code even in another task (Design space tab), mostly in wording rather than agent wiring. Cost and habits are signatures too (Nemotron-Super ~35 calls on both tasks; Nano and gpt-oss-20b answer first). One run per cell cannot establish a size effect."],
+    ["Q8", "Does designer size change design character?", "Descriptive, size effect unresolved", "Designers carry a style you can recognise from their code even in another task (Design space tab), mostly in wording rather than agent wiring. In the crossover, Haiku and Sonnet write the same kind of design whichever worker will run it. Cost and habits are signatures too (Nemotron-Super ~35 calls on both tasks; Nano and gpt-oss-20b answer first)."],
     ["Q9", "What predicts performance?", "Partly", "Validation predicts test (Spearman 0.64 MMLU, 0.93 MGSM, 0.85 DROP, 0.81 ARC recomputed). Field order and answer format predict strongly; cost buys little."],
-    ["Q1", "Does scaffolding still pay with internal reasoning?", "Mostly no", "Native reasoning matches or beats every scaffold on ARC and MGSM. The search pays only with Phi-4, a worker without a reasoning mode."],
-    ["Q2", "Where is the cost crossover?", "Partly (DROP, hosted)", "Cheapest point on the front is a small model told the answer format; bigger models add ≤ 1.6 F1 at 8–23× the cost. No matched-spend front on vLLM yet."],
+    ["Q1", "Does scaffolding still pay with internal reasoning?", "Only with headroom", "Native reasoning matches or beats every scaffold on stock ARC and MGSM. With headroom it pays: on ARC-hard v2 every search beats one call of GPT-6 Luna by 11–20 points, and on DROP-hard Sonnet designing for itself beats format-CoT by 6–7 F1."],
+    ["Q2", "Where is the cost crossover?", "Partly (DROP, hosted)", "Stock DROP: a small model told the answer format is the cheapest point on the front. DROP-hard: GPT-6 Luna's best design (0.06 credits) stays below one call of Sonnet with format-CoT (0.54); Sonnet's own designs win at 2.7–5.3 credits. No matched-spend front on vLLM yet."],
     ["Q3", "Does the search know when to stop?", "Not answered", "No cost-penalised search has been run; spending was never penalised, as in ADAS."],
     ["Q4", "Substitute or complement?", "Partly", "Copilot: worker effort changes CoT, format-CoT and designs by under a point (Luna CoT +3.1). vLLM: native reasoning substitutes for scaffolds on ARC and MGSM."],
     ["Q5", "Which direction does a design transfer?", "Partly (Copilot)", "Designs keep their lead over hand-designed agents on new workers but fall 3–15 points behind the one-line format control. Modern cross-worker transfer on vLLM not run."],

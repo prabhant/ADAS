@@ -165,10 +165,15 @@ def cell_row(cell_id: str, archive: Sequence[dict], seed_codes: Sequence[str],
              stats: distances.PooledStats, abandoned: Sequence[dict] = (),
              degeneracy_threshold: Optional[float] = None) -> dict:
     designs = [entry for entry in archive if entry.get("code")]
-    validation = [entry.get("raw_median_accuracy") for entry in designs
+    generated = [e for e in designs if isinstance(e.get("generation"), int)]
+    # Evaluate selection, novelty, and validation summaries on generated designs only
+    # (never selecting a seed agent as the "best" discovered design); fall back to all
+    # designs only for seed-only/control archives with no generated entries.
+    scored_pool = generated if generated else designs
+    validation = [entry.get("raw_median_accuracy") for entry in scored_pool
                   if entry.get("raw_median_accuracy") is not None]
 
-    novelty = novelty_table(designs, seed_codes, stats, layers=("structural",))
+    novelty = novelty_table(scored_pool, seed_codes, stats, layers=("structural",))
     novelty_values = [row["novelty_structural"] for row in novelty
                       if row.get("novelty_structural") is not None
                       and np.isfinite(row["novelty_structural"])]
@@ -178,7 +183,7 @@ def cell_row(cell_id: str, archive: Sequence[dict], seed_codes: Sequence[str],
     # afterwards and never used for selection. The interval is recomputed from
     # the per-question vector because search.py stores it only as a string.
     ranked = []
-    for i, entry in enumerate(designs):
+    for i, entry in enumerate(scored_pool):
         vector = entry.get("valid_per_question") or []
         ci = behavioral.bootstrap_median_ci(vector, n_resamples=2000) if vector else None
         point = entry.get("raw_median_accuracy", 0.0) or 0.0
@@ -187,13 +192,12 @@ def cell_row(cell_id: str, archive: Sequence[dict], seed_codes: Sequence[str],
                        "high": ci["high"] if ci else point})
     tied = behavioral.tied_with_best(ranked) if ranked else []
     best_index = tied[0] if tied else None
-    best = designs[best_index] if best_index is not None else None
+    best = scored_pool[best_index] if best_index is not None else None
 
     lineage = build_lineage(designs, lambda a, b: _safe_structural(a, b, stats))
 
     # Seeds carry no meta model, and designs[0] is always a seed, so take cell
     # metadata from the first entry the search actually generated.
-    generated = [e for e in designs if isinstance(e.get("generation"), int)]
     meta_source = generated[0] if generated else (designs[0] if designs else {})
 
     row = {
@@ -203,7 +207,8 @@ def cell_row(cell_id: str, archive: Sequence[dict], seed_codes: Sequence[str],
         "meta_params_active": meta_source.get("meta_params_active"),
         "worker_model": meta_source.get("worker_model"),
         "stage": meta_source.get("stage"),
-        "n_designs": len(designs),
+        "n_designs": len(generated) if generated else len(designs),
+        "n_total_archive": len(designs),
         "n_abandoned": len(abandoned),
         "validation_median": float(np.median(validation)) if validation else None,
         "validation_best": float(np.max(validation)) if validation else None,
@@ -212,16 +217,17 @@ def cell_row(cell_id: str, archive: Sequence[dict], seed_codes: Sequence[str],
         "n_tied_for_best": len(tied),
         "best_agent": best.get("name") if best else None,
         "median_novelty_structural": median_novelty,
-        "diversity": within_run_diversity(designs, stats),
-        "complexity": complexity_summary(designs),
+        "diversity": within_run_diversity(scored_pool, stats),
+        "complexity": complexity_summary(scored_pool),
         "stepping_stones": stepping_stone_score(lineage),
         "motif_first_appearance": motif_first_appearance(lineage),
-        "variance": variance_check(build_design_table(designs)),
+        "variance": variance_check(build_design_table(scored_pool)),
     }
 
-    # Degenerate cells are reported, not discarded. A meta model that cannot
-    # produce working code is a result about that model.
-    row["degenerate"] = _is_degenerate(row, len(archive), degeneracy_threshold)
+    # Degenerate cells are reported, not discarded. Count total attempts as successful
+    # generated designs plus abandoned attempts (never archive length alone).
+    n_attempted = (len(generated) + len(abandoned)) if (generated or abandoned) else len(designs)
+    row["degenerate"] = _is_degenerate(row, n_attempted, degeneracy_threshold)
     return row
 
 

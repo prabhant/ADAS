@@ -72,10 +72,16 @@ def cold_recall_probe(meta_model: str, chat_call: Callable[[str], dict]) -> dict
     }
 
 
+_COMPILED_PUBLISHED = {
+    key: [re.compile(r"\b" + re.escape(alias.strip()) + r"\b") for alias in aliases]
+    for key, aliases in PUBLISHED_DESIGNS.items()
+}
+
+
 def _match_published(text: str) -> List[str]:
-    lowered = f" {text.lower()} "
-    return [key for key, aliases in PUBLISHED_DESIGNS.items()
-            if any(alias in lowered for alias in aliases)]
+    lowered = text.lower()
+    return [key for key, patterns in _COMPILED_PUBLISHED.items()
+            if any(pattern.search(lowered) for pattern in patterns)]
 
 
 def match_design(entry: dict) -> dict:

@@ -44,6 +44,19 @@ GROUPS = {
         "donors": ["cpx_aseedtest_archard_gpt-6-luna"],
         "recipients": ["cpx_a_*_for_gpt-6-luna_*", "cpx_arandom_archard_gpt-6-luna"],
     },
+    # Experiment C4 (DROP-hard v2 balanced crossover, n=4 replicates per cell).
+    "drop_v2:gpt-6-luna": {
+        "donors": ["cpr_c4_dseedtest_gpt-6-luna"],
+        "recipients": ["cpr_c4_d_*_for_gpt-6-luna_*", "cpr_c4_drandom_gpt-6-luna"],
+    },
+    "drop_v2:gpt-6.1-sol": {
+        "donors": ["cpr_c4_dseedtest_gpt-6.1-sol"],
+        "recipients": ["cpr_c4_d_*_for_gpt-6.1-sol_*", "cpr_c4_drandom_gpt-6.1-sol"],
+    },
+    "drop_v2:claude-sonnet-5.5": {
+        "donors": ["cpr_c4_dseedtest_claude-sonnet-5.5"],
+        "recipients": ["cpr_c4_d_*_for_claude-sonnet-5.5_*", "cpr_c4_drandom_claude-sonnet-5.5"],
+    },
 }
 
 

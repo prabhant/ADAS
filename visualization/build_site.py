@@ -10,7 +10,8 @@ archives and checked against the reported tables; the batch-15 control tables co
 from experiments/analysis/controls_report.py. Design diagrams are a static reading of
 each design's code (nothing is executed). Design similarity (design_space.py) is cached in
 visualization/cache; its neural layers come from embed_neural.py, run in a separate env.
-The page is a single offline HTML file.
+The designer x worker crossover (crossover_data.py) reuses experiments/local/crossover_report.py
+and is checked against findings_copilot_crossover.md. The page is a single offline HTML file.
 """
 
 from __future__ import annotations
@@ -22,6 +23,7 @@ import gzip
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -37,6 +39,7 @@ sys.path.insert(0, str(HERE))
 import design_graph  # noqa: E402
 import panel_stats  # noqa: E402
 import design_space  # noqa: E402
+import crossover_data  # noqa: E402
 import render as viz_render  # noqa: E402
 
 DESIGNERS = [
@@ -51,11 +54,13 @@ DESIGNERS = [
     ("qwen27", "Qwen3.5-27B", "Qwen3.5-27B", "Qwen", 26.9, 26.9),
     ("haiku", "Claude Haiku 5.5", "Haiku 5.5", "Copilot", None, None),
     ("luna", "GPT-6 Luna", "GPT-6 Luna", "Copilot", None, None),
+    ("sonnet", "Claude Sonnet 5.5", "Sonnet 5.5", "Copilot", None, None),
     ("random", "Random recombination (no designer)", "Random", "Control", None, None),
     ("gpt35", "GPT-3.5 (Original ADAS)", "GPT-3.5", "OpenAI", None, None),
 ]
-SOURCES = ("findings.md", "findings_copilot.md", "RUNLOG.md", "questions.md", "experimental_plan.md",
-           "experimental_plan_copilot.md", "README.md", "LICENSE")
+SOURCES = ("findings.md", "findings_copilot.md", "findings_copilot_crossover.md", "study_assessment_2026-11-26.md",
+           "RUNLOG.md", "questions.md", "experimental_plan.md", "experimental_plan_copilot.md",
+           "experimental_plan_copilot_crossover.md", "README.md", "LICENSE")
 COPILOT_CELLS = [
     # cell, experiment, designer, label
     ("cp2_claude-haiku-5.5_drop_claude-haiku-5.5_a", "copilot-haiku", "haiku", "Haiku self-design · rep a"),
@@ -75,6 +80,20 @@ COPILOT_CELLS = [
     ("cpl_effort_gpt-6-luna_drop_gpt-6-luna_high", "copilot-luna", "luna", "Luna worker effort high"),
     ("cpl_random_drop_gpt-6-luna", "copilot-luna", "random", "Random recombination"),
 ]
+# Designer x worker crossover: every search, and random recombination on each split.
+_XOVER_NAMES = {"claude-haiku-5.5": ("haiku", "Haiku"), "claude-sonnet-5.5": ("sonnet", "Sonnet"), "gpt-6-luna": ("luna", "Luna")}
+for _split, _workers in (("d", {"gpt-6-luna": ("claude-sonnet-5.5", "claude-haiku-5.5", "gpt-6-luna"),
+                                "claude-sonnet-5.5": ("claude-haiku-5.5", "claude-sonnet-5.5")}),
+                         ("a", {"gpt-6-luna": ("claude-sonnet-5.5", "claude-haiku-5.5", "gpt-6-luna")})):
+    for _worker, _designers in _workers.items():
+        _experiment = f"xover-{'drop' if _split == 'd' else 'arc'}-{_XOVER_NAMES[_worker][0]}"
+        for _designer in _designers:
+            for _rep in "ab":
+                _who = f"{_XOVER_NAMES[_designer][1]} self" if _designer == _worker else f"{_XOVER_NAMES[_designer][1]} for {_XOVER_NAMES[_worker][1]}"
+                COPILOT_CELLS.append((f"cpx_{_split}_{_designer}_for_{_worker}_{_rep}", _experiment,
+                                      _XOVER_NAMES[_designer][0], f"{_who} · rep {_rep}"))
+COPILOT_CELLS += [("cpx_drandom_drophard_gpt-6-luna", "xover-drop-luna", "random", "Random recombination"),
+                  ("cpx_arandom_archard_gpt-6-luna", "xover-arc-luna", "random", "Random recombination")]
 EXPERIMENTS = [
     {"id": "mmlu", "label": "MMLU", "worker": "Mistral-7B", "family": "vllm", "metric": "accuracy",
      "protocol": "30 generations · 128 validation / 800 test questions"},
@@ -88,6 +107,12 @@ EXPERIMENTS = [
      "metric": "F1", "protocol": "20–40 generations · 128 validation / 300 test questions (seeds + top 5 tested)"},
     {"id": "copilot-luna", "label": "Copilot DROP · Luna", "worker": "GPT-6 Luna", "family": "copilot",
      "metric": "F1", "protocol": "15–40 generations · 128 validation / 300 test questions (seeds + top 5 tested)"},
+    {"id": "xover-drop-luna", "label": "DROP-hard · Luna", "worker": "GPT-6 Luna", "family": "crossover",
+     "metric": "F1", "protocol": "Crossover · 15 generations · 128 validation / 300 test questions (seeds + top 5 tested)"},
+    {"id": "xover-drop-sonnet", "label": "DROP-hard · Sonnet", "worker": "Claude Sonnet 5.5", "family": "crossover",
+     "metric": "F1", "protocol": "Crossover · 15 generations · 128 validation / 300 test questions (seeds + top 5 tested)"},
+    {"id": "xover-arc-luna", "label": "ARC-hard v2 · Luna", "worker": "GPT-6 Luna", "family": "crossover",
+     "metric": "accuracy", "protocol": "Crossover · 15 generations · 30 validation / 71 test tasks × 2 passes (seeds + top 5 tested)"},
     {"id": "gpt35-mmlu", "label": "GPT-3.5 · MMLU", "worker": "GPT-3.5-Turbo", "family": "gpt35",
      "metric": "accuracy", "protocol": "Original ADAS archive · 29 generated + 6 seed designs"},
     {"id": "gpt35-mgsm", "label": "GPT-3.5 · MGSM", "worker": "GPT-3.5-Turbo", "family": "gpt35",
@@ -245,6 +270,51 @@ def check_panels(panels: dict, rep: dict, runlog: str):
 # --------------------------------------------------------------------------------------
 # Batch-15 controls (repository script) and worker-free reports
 # --------------------------------------------------------------------------------------
+
+def check_crossover(xover: dict, text: str):
+    """Recomputed crossover selections against the written search tables (one decimal)."""
+    short = {"Sonnet": "sonnet", "Haiku": "haiku", "Luna": "luna"}
+    searches = {(s["split"], s["designer"], s["worker"], s["rep"]): s for s in xover["searches"]}
+    near = lambda a, b: a is not None and b is not None and abs(a - b) <= 0.051  # noqa: E731
+    def same(value, written):
+        return value and written and all(near(value[k], written[k]) for k in ("estimate", "low", "high"))
+    drop = md_table(text, "Searches (selected = best validation, earliest generation on ties")
+    arc = md_table(text, "Searches, all with the GPT-6 Luna worker")
+    checked = 0
+    for split, table in (("drop", drop), ("arc", arc)):
+        for row in table["rows"]:
+            if split == "drop":
+                designer, worker, rep, selected, *_rest = row
+                test, vs_seed, vs_control = row[6], row[7], row[8]
+            else:
+                designer, rep, selected = row[0], row[1], row[2]
+                worker, test, vs_seed, vs_control = "Luna", row[5], row[6], row[7]
+            s = searches[(split, short[designer], short[worker], rep)]
+            name = re.sub(r"\s*\((\d+)\)$", "", selected)
+            problems = []
+            if name != s["selectedName"] or f"({s['selectedGen']})" not in selected:
+                problems.append(f"selected {s['selectedName']} ({s['selectedGen']})")
+            if not near(s["test"], number(test)):
+                problems.append(f"test {s['test']}")
+            if not same(s["vsBestSeed"], interval(vs_seed)):
+                problems.append(f"vs best seed {s['vsBestSeed']}")
+            if not same(s["vsControl"], interval(vs_control)):
+                problems.append(f"vs control {s['vsControl']}")
+            if problems:
+                raise ValueError(f"crossover {split} {designer}/{worker}/{rep} differs from the written table: {problems}")
+            checked += 1
+    assert checked == 16, checked
+    return {"drop": [drop["start"], drop["end"]], "arc": [arc["start"], arc["end"]]}
+
+
+def git_stamp() -> str:
+    try:
+        out = subprocess.run(["git", "-C", str(ROOT), "log", "-1", "--format=%h (%ad)", "--date=short"],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        return out or "unknown"
+    except (OSError, subprocess.CalledProcessError):
+        return "unknown"
+
 
 def controls() -> dict:
     sys.path.insert(0, str(ROOT))
@@ -607,6 +677,31 @@ def build_data(extra_archives=()):
     texts["controls_report.md (generated)"] = ctl.pop("markdown")
     cp = copilot(findings_copilot)
     texts["luna report (generated)"] = cp["luna"].pop("markdown")
+    xtext, atext = texts["findings_copilot_crossover.md"], texts["study_assessment_2026-11-26.md"]
+    ptext = texts["experimental_plan_copilot_crossover.md"]
+    xover = crossover_data.build(COPILOT)
+    xtables = check_crossover(xover, xtext)
+    xsec = lambda marker, level="##": [section(xtext, marker, level)["start"], section(xtext, marker, level)["end"]]  # noqa: E731
+    xref = {
+        "summary": xsec("## Summary"), "splits": xsec("## Splits and screen"), "drop": xsec("## DROP-hard"),
+        "arc": xsec("## ARC-hard v2"), "ops": xsec("## How it ran"), "deviations": xsec("## Deviations"),
+        "dropSearches": xtables["drop"], "arcSearches": xtables["arc"],
+        "screen": [line_of(xtext, "Validation screen, by the saturation rule"), md_table(xtext, "Validation screen, by the saturation rule")["end"]],
+        "effects": [line_of(xtext, "Crossover, replicates averaged"), md_table(xtext, "Crossover, replicates averaged")["end"]],
+        "dropDesigns": [line_of(xtext, "What the designs are"), line_of(xtext, "## ARC-hard v2") - 1],
+        "arcDesigns": [line_of(xtext, "What the designs are", line_of(xtext, "## ARC-hard v2")), line_of(xtext, "Worker-free attribution (") - 1],
+        "dihedral": [line_of(xtext, "Luna's Dihedral-Frame Equivariant Synthesis gives"), line_of(xtext, "Worker-free attribution (") - 1],
+        "attribution": [line_of(xtext, "Worker-free attribution ("), line_of(xtext, "## How it ran") - 1],
+        "calls": [line_of(xtext, "Calls in the reported cells"), line_of(xtext, "For the GPT-6 Luna worker, 4,582") + 4],
+        "answers": [line_of(xtext, "Answers to the three questions"), line_of(xtext, "## Splits and screen") - 1],
+    }
+    aref = {f"q{n}": [section(atext, f"### {n}. ", "###")["start"], section(atext, f"### {n}. ", "###")["end"]] for n in range(1, 8)}
+    aref["headline"] = [line_of(atext, "### Crossover headline numbers"), line_of(atext, "## Answers to the seven questions") - 1]
+    aref["open"] = [line_of(atext, "## Open verification items"), len(atext.splitlines())]
+    pref = {"question": [line_of(ptext, "## Question and scope"), line_of(ptext, "## Unsaturated splits") - 1],
+            "splits": [line_of(ptext, "## Unsaturated splits"), line_of(ptext, "## Cells") - 1],
+            "rule": [line_of(ptext, "### Saturation rule"), line_of(ptext, "## Cells") - 1],
+            "amendments": [line_of(ptext, "## Amendment 1"), line_of(ptext, "## Budget") - 1]}
 
     refs = {
         "workers": rep["workers"]["ref"], "firstShots": rep["firstShots"]["ref"], "seedScreen": rep["seedScreen"]["ref"],
@@ -629,11 +724,13 @@ def build_data(extra_archives=()):
                       for q in ("Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q8", "Q9")},
         "lunaPlan": [line_of(texts["experimental_plan_copilot.md"], "## Replication with GPT-6 Luna"),
                      line_of(texts["experimental_plan_copilot.md"], "## Deferred") - 1],
+        "xover": xref, "assess": aref, "xplan": pref,
+        "crossoverLog": [line_of(runlog, "- 2026-11-24: designer x worker crossover"), line_of(runlog, "### 2026-11-09 - merge 33a9443") - 1],
     }
     sources = {name: {"text": text, "sha256": hashlib.sha256(text.encode()).hexdigest()} for name, text in texts.items()}
     data = {
-        "meta": {"built": dt.date.today().isoformat(), "findingsThrough": "2026-10-30", "runlogThrough": "2026-11-11",
-                 "copilotThrough": "2026-11-02", "dataCommit": "630dbb6 (2026-11-11)"},
+        "meta": {"built": dt.date.today().isoformat(), "findingsThrough": "2026-11-26", "runlogThrough": "2026-11-27",
+                 "copilotThrough": "2026-11-26", "dataCommit": git_stamp()},
         "designers": [{"id": d[0], "name": d[1], "short": d[2], "family": d[3], "totalB": d[4], "activeB": d[5]} for d in DESIGNERS],
         "experiments": EXPERIMENTS,
         "panels": panels, "reported": rep, "controls": ctl, "copilot": cp,
@@ -645,6 +742,12 @@ def build_data(extra_archives=()):
             {"worker": "Qwen3.5-27B", "share": 22, "extra": 0}, {"worker": "Phi-4", "share": 1, "extra": 0, "under": True},
             {"worker": "Mistral-7B", "share": 1, "extra": 0, "under": True}],
         "original": orig_compact, "transfer": transfer, "refs": refs, "sources": sources,
+        "crossover": xover,
+        # Public leaderboard positions as cited in study_assessment_2026-11-26.md (Q4): the open
+        # designers in the order written there (the "~" pairs kept in that order), and AAII v5.
+        "leaderboard": {"open": ["qwen27", "qwen35", "super", "oss120", "oss20", "nano", "qwen30", "qwen14"],
+                        "openNote": "Artificial Analysis Intelligence Index v4.3.2 / v4.0, order as listed in the assessment",
+                        "copilot": {"sonnet": 56, "haiku": 43, "luna": 38}, "copilotNote": "Artificial Analysis Intelligence Index v5"},
     }
     counts = {}
     for design in atlas_data["designs"]:
@@ -676,6 +779,9 @@ def validate(data, atlas_data):
     assert sum(len(v) for v in data["original"].values()) == 164
     errors = [h for h, g in atlas_data["graphs"].items() if "error" in g]
     assert not errors, errors
+    xsel = {s["cell"]: (s["selectedName"], s["selectedGen"]) for s in data["crossover"]["searches"]}
+    xcells = [c for c in atlas_data["cells"] if c["cell"] in xsel]
+    assert len(xcells) == 16 and all((c["selectedName"], c["selectedGeneration"]) == xsel[c["cell"]] for c in xcells)
     phase2 = {c["cell"]: c for c in atlas_data["cells"] if c["cell"].startswith("cp2_")}
     assert phase2["cp2_claude-haiku-5.5_drop_claude-haiku-5.5_a"]["selectedGeneration"] == 7
     assert phase2["cp2_claude-haiku-5.5_drop_claude-haiku-5.5_b"]["selectedGeneration"] == 21

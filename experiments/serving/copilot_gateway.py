@@ -700,25 +700,44 @@ class Ledger:
     """Append-only call record plus the two spend caps (this cell, all cells)."""
 
     def __init__(self, path: str, max_credits: Optional[float] = None,
-                 global_max_credits: Optional[float] = None, ledger_glob: Optional[str] = None) -> None:
+                 global_max_credits: Optional[float] = None, ledger_glob: Optional[str] = None,
+                 global_refresh_s: float = 10.0) -> None:
         self.path = path
         self.max_credits = max_credits
         self.global_max_credits = global_max_credits
+        self.ledger_glob = ledger_glob
+        self.global_refresh_s = global_refresh_s
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         self._lock = threading.Lock()
         # Resuming a cell keeps its earlier spend: the cap is per cell, not per process.
         self.cell_spent = _ledger_total(path)
-        others = 0.0
-        if ledger_glob:
-            mine = os.path.realpath(path)
-            for other in glob.glob(ledger_glob, recursive=True):
-                if os.path.realpath(other) != mine:
-                    others += _ledger_total(other)
-        self.global_spent = others + self.cell_spent
+        self._other_spent = self._read_other_ledgers()
+        self._last_global_refresh = time.monotonic()
+        self.global_spent = self._other_spent + self.cell_spent
         self.calls = 0
+
+    def _read_other_ledgers(self) -> float:
+        if not self.ledger_glob:
+            return 0.0
+        mine = os.path.realpath(self.path)
+        others = 0.0
+        for other in glob.glob(self.ledger_glob, recursive=True):
+            if os.path.realpath(other) != mine:
+                others += _ledger_total(other)
+        return others
+
+    def _maybe_refresh_global(self) -> None:
+        if not self.ledger_glob or self.global_max_credits is None:
+            return
+        now = time.monotonic()
+        if now - self._last_global_refresh >= self.global_refresh_s:
+            self._other_spent = self._read_other_ledgers()
+            self._last_global_refresh = now
+            self.global_spent = self._other_spent + self.cell_spent
 
     def exhausted_reason(self) -> Optional[str]:
         with self._lock:
+            self._maybe_refresh_global()
             if self.max_credits is not None and self.cell_spent >= self.max_credits:
                 return f"cell AI credit cap reached ({self.cell_spent:.1f} >= {self.max_credits:.1f})"
             if self.global_max_credits is not None and self.global_spent >= self.global_max_credits:

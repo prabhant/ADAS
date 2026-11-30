@@ -110,8 +110,9 @@ Gate findings:
   under `caffeinate` passed every check, and no production cell logged a
   runtime-initiated call.
 * Capabilities: 100% valid JSON and working schema replies for all three models, and
-  reasoning effort changes output tokens. `max_tokens` is still not honoured, so all
-  calls used provider defaults, as on DROP.
+  reasoning effort changes output tokens. Neither `max_tokens` nor `temperature` is
+  honoured by the Copilot SDK, so all calls (including multi-sample seeds and controls)
+  used provider defaults, as on DROP.
 * Smoke (33.5 credits): both designers returned schema replies and continued their
   Reflexion and debug sessions, and a batch round of three proposals ran
   concurrently from one snapshot. There were no errors or truncation.

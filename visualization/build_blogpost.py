@@ -41,12 +41,14 @@ EXIT_FAILURE = 1
 SLUG = "2026-04-27-adas-after-a-year"
 POST_TITLE = "ADAS after a year, findings and analysis"
 POST_DESCRIPTION = (
-    "A year after Automated Design of Agentic Systems, we evaluate 973 generated agent "
-    "designs across 22 open-weight searches and 16 hosted-model cells on MMLU, MGSM, DROP, "
-    "GPQA, and ARC. Against Self-Consistency 20 of 36 searches appear to win, yet against "
-    "the strongest single-call or seed baseline only 2 of 36 win, both on ARC with a "
-    "non-reasoning worker, while native internal reasoning and one-line answer-format "
-    "controls match or beat searched scaffolds at a fraction of the cost."
+    "A year after Automated Design of Agentic Systems, we evaluate 1,243 archived designs "
+    "(1,133 designer-generated plus 110 random-recombination controls) across 52 designer "
+    "searches and 4 random controls spanning open-weight vLLM panels and hosted GitHub "
+    "Copilot campaigns on MMLU, MGSM, DROP, GPQA, ARC, and new unsaturated DROP-hard and "
+    "ARC-hard v2 splits. Against Self-Consistency 31 of 52 searches appear to win, yet "
+    "against the strongest single-call or seed baseline (pooling both Format-CoT runs) "
+    "only 6 of 52 win, and a 2x2 designer-by-worker crossover shows a +8.2 vs +3.3 F1 "
+    "worker-over-designer advantage (subject to Amendment 2 family and split-selection caveats)."
 )
 
 logger = logging.getLogger(__name__)
@@ -62,6 +64,7 @@ DESIGNER_SHORT = {
     "qwen27": "Qwen3.5-27B",
     "haiku": "Claude Haiku 5.5",
     "luna": "GPT-6 Luna",
+    "sonnet": "Claude Sonnet 5.5",
     "random": "Random Recomb.",
     "gpt35": "GPT-3.5 (Original)",
     "seed": "Seed",
@@ -607,6 +610,55 @@ def build_widget_payload(data: dict[str, Any], atlas: dict[str, Any], code_map: 
             }
         )
 
+        # Crossover campaign on unsaturated DROP-hard and ARC-hard v2
+        xo = data["crossover"]
+        xo_short = {"sonnet": "Sonnet", "haiku": "Haiku", "luna": "Luna"}
+        for split, worker, grp, strong_k, strong_lbl in (
+            ("drop", "luna", "Crossover DROP-hard · GPT-6 Luna", "vsControl", "Format-CoT"),
+            ("drop", "sonnet", "Crossover DROP-hard · Claude Sonnet 5.5", "vsControl", "Format-CoT"),
+            ("arc", "luna", "Crossover ARC-hard v2 · GPT-6 Luna", "vsBestSeed", "Best Seed (Self-Refine)"),
+        ):
+            xk = "vsSC" if mode_key == "sc" else strong_k
+            note_lbl = "Self-Consistency" if mode_key == "sc" else strong_lbl
+            for d_id in ("sonnet", "haiku", "luna"):
+                for rep_id in ("a", "b"):
+                    s = next(
+                        (
+                            item
+                            for item in xo["searches"]
+                            if item["split"] == split
+                            and item["designer"] == d_id
+                            and item["worker"] == worker
+                            and item["rep"] == rep_id
+                        ),
+                        None,
+                    )
+                    if not s:
+                        continue
+                    who = f"{xo_short[d_id]} self" if d_id == worker else f"{xo_short[d_id]}→{xo_short[worker]}"
+                    fig1[mode_key].append(
+                        {
+                            "arm": "crossover",
+                            "group": grp,
+                            "groupNote": f"vs {note_lbl}",
+                            "label": f"{who} · rep {rep_id}",
+                            "sub": f"{s['selectedName']} · gen {s['selectedGen']} · test {s['test']:.1f}%",
+                            "value": s[xk],
+                        }
+                    )
+            if worker == "luna":
+                rnd_x = xo["random"][split]
+                fig1[mode_key].append(
+                    {
+                        "arm": "crossover",
+                        "group": grp,
+                        "label": "Random recombination (control)",
+                        "style": "control",
+                        "sub": f"15 gens no designer · test {rnd_x['test']:.1f}%",
+                        "value": rnd_x[xk],
+                    }
+                )
+
     # Figure 2: Open-weight panels
     panels_out: dict[str, Any] = {}
     labels_map = {"arc": "ARC", "drop": "DROP", "mgsm": "MGSM", "mmlu": "MMLU"}
@@ -655,9 +707,24 @@ def build_widget_payload(data: dict[str, Any], atlas: dict[str, Any], code_map: 
     by_id = {d["id"]: d for d in atlas["designs"]}
     showcase_specs = [
         (
+            "cpx_a_gpt-6-luna_for_gpt-6-luna_a/g9/a9",
+            "ARC-hard v2 · Luna self",
+            "Highest-scoring crossover design (92.3% test, +9.9 over best seed Self-Refine, +20.4 over 1-call control; 0/142 with worker disabled). Poses each task across all 8 dihedral rotations/reflections, maps synthesized programs back, and repairs once (caveat: 1 frame inverts ARC-hard v2's symmetry relabeling).",
+        ),
+        (
+            "cpx_a_claude-sonnet-5.5_for_gpt-6-luna_a/g3/a3",
+            "ARC-hard v2 · Sonnet→Luna",
+            "Stronger designer helping weaker worker (90.8% test, +8.5 over best seed, +19.0 over 1-call control; 0/142 worker-free). Independently invented leave-one-out cross-validation over demonstration pairs before cross-pollinated consensus.",
+        ),
+        (
+            "cpx_d_claude-sonnet-5.5_for_claude-sonnet-5.5_b/g9/a9",
+            "DROP-hard · Sonnet self",
+            "First clear Copilot win over pooled 1-call Format-CoT (+6.2 F1 [+3.1, +9.3], 82.8% test vs 76.6% pooled Format-CoT, at 5.26 credits/q; note uneven claude-sonnet-5 double-billing and pending worker-free audit). Runs dual independent reasoning pipelines reconciled by an exemplar-guided normalizer.",
+        ),
+        (
             "par_qwen3.5-35b-a3b_a/g17/a18",
             "ARC · Phi-4",
-            "Largest genuine search gain (+15.1 over best pooled seed QD; 36.0% test). Uses 8 feedback-driven worker calls and 45.4 calls/task with zero worker-free shortcuts.",
+            "Largest open-weight search gain (+15.1 over best pooled seed QD; 36.0% test). Uses 8 feedback-driven worker calls and 45.4 calls/task with zero worker-free shortcuts.",
         ),
         (
             "par_qwen3.5-27b_a/g10/a11",
@@ -687,7 +754,7 @@ def build_widget_payload(data: dict[str, Any], atlas: dict[str, Any], code_map: 
         (
             "cpl_batch3_claude-haiku-5.5_drop_gpt-6-luna_b/r2/p0/a4",
             "Copilot DROP · Haiku→Luna",
-            "Best GPT-6 Luna worker search (93.9% F1, +25.4 over SC, -0.2 vs Format-CoT), discovered in round 2 of 3-proposals-per-round batch search.",
+            "Best stock DROP search on GPT-6 Luna (93.9% F1, +25.4 over SC, -0.2 vs Format-CoT), discovered in round 2 of 3-proposals-per-round batch search.",
         ),
         (
             "pmg_qwen3.5-35b-a3b_a/g10/a10",
@@ -991,6 +1058,184 @@ def build_widget_payload(data: dict[str, Any], atlas: dict[str, Any], code_map: 
             }
         )
 
+    # Crossover Figure payload (DROP-hard 2x2, 16-search forest, 8-layer Designer vs Worker 5-NN, Leaderboard)
+    xo = data["crossover"]
+    xo_short = {"sonnet": "Sonnet", "haiku": "Haiku", "luna": "Luna"}
+    xo_bands = []
+    for w_id, w_lbl in (("luna", "Luna"), ("sonnet", "Sonnet")):
+        ag = next(
+            a for a in xo["references"]["drop"][w_id]["agents"] if "minimal answer format" in a["name"]
+        )
+        xo_bands.append({"w": w_id, "label": w_lbl, "lo": min(ag["run"], ag["rerun"]), "hi": max(ag["run"], ag["rerun"])})
+
+    xo_drop_pts = []
+    for s in xo["searches"]:
+        if s["split"] != "drop":
+            continue
+        who = f"{xo_short[s['designer']]} self" if s["designer"] == s["worker"] else f"{xo_short[s['designer']]}→{xo_short[s['worker']]}"
+        xo_drop_pts.append(
+            {
+                "designer": s["designer"],
+                "worker": s["worker"],
+                "rep": s["rep"],
+                "label": who,
+                "selectedName": s["selectedName"],
+                "gen": s["selectedGen"],
+                "test": s["test"],
+                "vsControl": s["vsControl"],
+                "calls": s["calls"],
+                "credits": s["credits"],
+            }
+        )
+
+    def _xo_cmp(split_k: str, worker_k: str, a_k: str, b_k: str) -> dict[str, float] | None:
+        for c_row in xo["comparisons"]:
+            if c_row["split"] == split_k and c_row["worker"] == worker_k and c_row["rep"] == "mean":
+                if c_row["a"] == a_k and c_row["b"] == b_k:
+                    return c_row["delta"]
+                if c_row["a"] == b_k and c_row["b"] == a_k:
+                    d = c_row["delta"]
+                    return {"estimate": -d["estimate"], "low": -d["high"], "high": -d["low"]}
+        return None
+
+    eff = xo["effects"]
+    xo_effect_rows = [
+        {
+            "group": "DROP-hard 2×2 Main Effects & Interaction",
+            "label": "Worker (Sonnet − Luna)",
+            "sub": "Mean over Haiku & Sonnet designers",
+            "value": eff["worker"],
+        },
+        {
+            "group": "DROP-hard 2×2 Main Effects & Interaction",
+            "label": "Designer (Sonnet − Haiku)",
+            "sub": "Mean over Luna & Sonnet workers",
+            "value": eff["designer"],
+        },
+        {
+            "group": "DROP-hard 2×2 Main Effects & Interaction",
+            "label": "Interaction",
+            "sub": "Designer gain on Sonnet minus on Luna",
+            "value": eff["interaction"],
+        },
+        {
+            "group": "Key Replicate-Averaged Contrasts",
+            "label": "DROP-hard Luna: Sonnet − Haiku",
+            "sub": "Stronger vs lightweight designer on weak worker",
+            "value": _xo_cmp("drop", "luna", "sonnet", "haiku"),
+        },
+        {
+            "group": "Key Replicate-Averaged Contrasts",
+            "label": "DROP-hard Sonnet: Haiku − Sonnet",
+            "sub": "Weaker vs matched designer on strong worker",
+            "value": _xo_cmp("drop", "sonnet", "haiku", "sonnet"),
+        },
+        {
+            "group": "Key Replicate-Averaged Contrasts",
+            "label": "DROP-hard Luna: Haiku − Luna",
+            "sub": "Outside Claude designer vs Luna self-design",
+            "value": _xo_cmp("drop", "luna", "haiku", "luna"),
+        },
+        {
+            "group": "Key Replicate-Averaged Contrasts",
+            "label": "ARC-hard v2 Luna: Sonnet − Haiku",
+            "sub": "Stronger vs lightweight designer on ARC",
+            "value": _xo_cmp("arc", "luna", "sonnet", "haiku"),
+        },
+        {
+            "group": "Key Replicate-Averaged Contrasts",
+            "label": "ARC-hard v2 Luna: Sonnet − Luna",
+            "sub": "Frontier Claude vs lightweight Luna self-design",
+            "value": _xo_cmp("arc", "luna", "sonnet", "luna"),
+        },
+    ]
+
+    xo_forest: dict[str, list[dict[str, Any]]] = {"vsControl": [], "vsBestSeed": []}
+    for f_key in ("vsControl", "vsBestSeed"):
+        for split_k, worker_k, grp_title in (
+            ("drop", "luna", "DROP-hard · GPT-6 Luna Worker"),
+            ("drop", "sonnet", "DROP-hard · Claude Sonnet 5.5 Worker"),
+            ("arc", "luna", "ARC-hard v2 · GPT-6 Luna Worker"),
+        ):
+            ctrl_note = (
+                ("vs 1-call Format-CoT" if split_k == "drop" else "vs 1-call Format-Explicit Code CoT")
+                if f_key == "vsControl"
+                else "vs Best Multi-Call Seed"
+            )
+            for d_id in ("sonnet", "haiku", "luna"):
+                for rep_id in ("a", "b"):
+                    s = next(
+                        (
+                            item
+                            for item in xo["searches"]
+                            if item["split"] == split_k
+                            and item["designer"] == d_id
+                            and item["worker"] == worker_k
+                            and item["rep"] == rep_id
+                        ),
+                        None,
+                    )
+                    if not s:
+                        continue
+                    who = f"{xo_short[d_id]} self" if d_id == worker_k else f"{xo_short[d_id]}→{xo_short[worker_k]}"
+                    xo_forest[f_key].append(
+                        {
+                            "group": grp_title,
+                            "groupNote": ctrl_note,
+                            "label": f"{who} · rep {rep_id}",
+                            "sub": f"{s['selectedName']} (gen {s['selectedGen']}) · test {s['test']:.1f}%",
+                            "value": s[f_key],
+                        }
+                    )
+            if worker_k == "luna":
+                rnd_s = xo["random"][split_k]
+                xo_forest[f_key].append(
+                    {
+                        "group": grp_title,
+                        "label": "Random recombination (control)",
+                        "style": "control",
+                        "sub": f"No designer · test {rnd_s['test']:.1f}%",
+                        "value": rnd_s[f_key],
+                    }
+                )
+
+    dw_raw = sp.get("designerWorker", {})
+    dw_layer_names = [
+        ("code", "Code"),
+        ("prompts", "Prompts"),
+        ("rationale", "Rationale"),
+        ("tokens", "Tokens"),
+        ("graph", "Graph WL"),
+        ("tree", "AST Tree"),
+        ("structural", "Rule AST"),
+        ("behaviour", "Behaviour"),
+    ]
+    dw_rows = [
+        {"id": lid, "short": s_lbl, "shares": dw_raw["layers"][lid]["shares"]}
+        for lid, s_lbl in dw_layer_names
+        if lid in dw_raw.get("layers", {})
+    ]
+
+    lb_order = data["leaderboard"]["open"]
+    lb_out: dict[str, list[dict[str, Any]]] = {}
+    for t_key in ("mmlu", "mgsm"):
+        p_cells = [c for c in data["panels"][t_key]["cells"] if c["designer"] in lb_order]
+        ranked = sorted(p_cells, key=lambda c: -c["test"])
+        rank_map = {c["designer"]: idx + 1 for idx, c in enumerate(ranked)}
+        cell_map = {c["designer"]: c for c in p_cells}
+        lb_out[t_key] = [
+            {
+                "id": d_id,
+                "short": DESIGNER_SHORT[d_id],
+                "lbRank": idx + 1,
+                "panelRank": rank_map[d_id],
+                "test": cell_map[d_id]["test"],
+                "share": round(100 * cell_map[d_id]["aboveSeedMean"][0] / cell_map[d_id]["aboveSeedMean"][1]),
+            }
+            for idx, d_id in enumerate(lb_order)
+            if d_id in cell_map
+        ]
+
     return {
         "fig1": fig1,
         "panels": panels_out,
@@ -1000,6 +1245,14 @@ def build_widget_payload(data: dict[str, Any], atlas: dict[str, Any], code_map: 
             "pareto": pareto_pts,
             "lunaRows": luna_rows,
             "transferAndFormat": transfer_format_rows,
+        },
+        "xoverFig": {
+            "bands": xo_bands,
+            "dropPoints": xo_drop_pts,
+            "effectRows": xo_effect_rows,
+            "forest": xo_forest,
+            "designerWorker": {"expected": dw_raw.get("expected", {}), "rows": dw_rows},
+            "leaderboard": lb_out,
         },
         "spaceFig": {
             "fieldOrder": data["fieldOrder"],
@@ -1039,6 +1292,18 @@ def export_static_svgs(atlas: dict[str, Any], out_dir: Path) -> dict[str, str]:
             "cp2_claude-haiku-5.5_drop_claude-haiku-5.5_a/g7/a7",
             "Hosted DROP Winner: Token-F1 Minimum Bayes Risk Selection",
             "Claude Haiku 5.5 · gen 7 · 95.1% test F1 (+14.7 vs SC, +0.3 vs 1-call Format-CoT)",
+        ),
+        (
+            "arch_xover_drop_sonnet.svg",
+            "cpx_d_claude-sonnet-5.5_for_claude-sonnet-5.5_b/g9/a9",
+            "DROP-hard Crossover Winner: Dual-Independent-Pipeline Reconciliation",
+            "Claude Sonnet 5.5 self-design · gen 9 · 82.8% test F1 (+6.2 vs pooled 1-call Format-CoT, first clear Copilot win)",
+        ),
+        (
+            "arch_xover_arc_dihedral.svg",
+            "cpx_a_gpt-6-luna_for_gpt-6-luna_a/g9/a9",
+            "ARC-hard v2 Crossover Winner: Dihedral-Frame Equivariant Synthesis",
+            "GPT-6 Luna self-design · gen 9 · 92.3% test (+9.9 vs best seed, +20.4 vs 1-call control; 0/142 worker-free)",
         ),
         (
             "arch_mgsm_answer_first.svg",
@@ -1090,9 +1355,9 @@ WIDGET_SPECS = [
     (
         "fig1-campaign-forest",
         "fig1_campaign_forest.html",
-        "Interactive Figure 1 · All 36 Designer Searches: Classic Baseline vs Strongest Control",
+        "Interactive Figure 1 · All 52 Designer Searches: Classic Baseline vs Strongest Control",
         '<div class="viz-canvas"></div>',
-        1040,
+        1420,
         lambda p: {"fig1": p["fig1"]},
     ),
     (
@@ -1106,7 +1371,7 @@ WIDGET_SPECS = [
     (
         "fig3-architecture-inspector",
         "fig3_architecture_inspector.html",
-        "Interactive Figure 3 · Discovered Architecture, Rationale, and Code Inspector",
+        "Interactive Figure 3 · Discovered Architecture, Rationale, and Code Inspector (13 Highlighted Workflows)",
         (
             '<div style="margin-bottom:10px;"><select class="viz-select viz-arch-select" aria-label="Select discovered agent architecture"></select></div>'
             '<div class="viz-kpi-row viz-arch-meta"></div>'
@@ -1131,15 +1396,23 @@ WIDGET_SPECS = [
     (
         "fig5-copilot-pareto-transfer",
         "fig5_copilot_pareto_transfer.html",
-        "Interactive Figure 5 · Hosted Models on DROP: Pareto Front, GPT-6 Luna Replication, and Transfer",
+        "Interactive Figure 5 · Hosted Models on Stock DROP: Pareto Front, GPT-6 Luna Replication, and Transfer",
         '<div class="viz-canvas"></div>',
         470,
         lambda p: {"copilotFig": p["copilotFig"]},
     ),
     (
+        "fig-crossover-unsat",
+        "fig6_crossover_unsat.html",
+        "Interactive Figure 6 · Designer × Worker Crossover on Unsaturated Splits, Fingerprints, and Leaderboard Rank",
+        '<div class="viz-canvas"></div>',
+        560,
+        lambda p: {"xoverFig": p["xoverFig"]},
+    ),
+    (
         "fig6-failures-design-space",
-        "fig6_failures_design_space.html",
-        "Interactive Figure 6 · Silent Failure Anatomy and the 8-View Design Space (1,090 Diagrams)",
+        "fig7_failures_design_space.html",
+        "Interactive Figure 7 · Silent Failure Anatomy and the 8-View Design Space (1,356 Diagrams)",
         '<div class="viz-split"><div class="viz-left"></div><div class="viz-right"></div></div>',
         435,
         lambda p: {"spaceFig": p["spaceFig"]},
@@ -1203,9 +1476,16 @@ SECTIONS_TOC = [
     ),
     ("Internal Reasoning versus External Scaffolding", []),
     ("Hosted Models and the Answer Format Mirage", []),
+    (
+        "Designer and Worker Crossover on Unsaturated Splits",
+        [
+            "DROP hard v1 Crossover",
+            "ARC hard v2 Crossover",
+        ],
+    ),
     ("What Breaks in Automated Agent Search", []),
     ("Geometry of the Discovered Design Space", []),
-    ("Research Questions and Takeaways", ["Key Takeaways"]),
+    ("Synthesis Seven Core Questions and Takeaways", ["Key Takeaways"]),
 ]
 
 
@@ -1250,7 +1530,7 @@ def build_sections(mode: str, svgs: dict[str, str], payload: dict[str, Any]) -> 
         summary_table = md_table_aligned(
             [
                 "Campaign Arm",
-                "Benchmark",
+                "Benchmark / Split",
                 "Worker Model",
                 "Searches (Designs)",
                 "Best Selected Test",
@@ -1286,8 +1566,8 @@ def build_sections(mode: str, svgs: dict[str, str], payload: dict[str, Any]) -> 
                     "3 (90)",
                     "46.1% F1 (Qwen3.5-27B)",
                     "+2.7 [-0.2, +5.6]",
-                    "+5.0 [+1.5, +8.5] vs Format-CoT",
-                    "Small real gain (+2.7 vs SC)",
+                    "+2.7 [-0.2, +5.6] vs SC (Format-CoT +5.0)",
+                    "Null vs SC (0/3 win)",
                 ],
                 [
                     "Open-weight (vLLM)",
@@ -1295,13 +1575,13 @@ def build_sections(mode: str, svgs: dict[str, str], payload: dict[str, Any]) -> 
                     "Phi-4 (14.7B)",
                     "3 (75)",
                     "36.0% (Qwen3.5-35B)",
-                    "+16.8 [+10.9, +22.9]",
+                    "+16.8 [+11.3, +22.7]",
                     "+15.1 [+9.4, +21.1] vs QD",
                     "Clear reproduction (2/3 win)",
                 ],
                 [
                     "Hosted (Copilot SDK)",
-                    f'DROP {c("dua2019drop")}',
+                    f'DROP (stock) {c("dua2019drop")}',
                     "Claude Haiku 5.5",
                     "4 + 1 ctrl (140)",
                     "95.1% F1 (Haiku rep a)",
@@ -1311,7 +1591,7 @@ def build_sections(mode: str, svgs: dict[str, str], payload: dict[str, Any]) -> 
                 ],
                 [
                     "Hosted (Copilot SDK)",
-                    f'DROP {c("dua2019drop")}',
+                    f'DROP (stock) {c("dua2019drop")}',
                     "GPT-6 Luna",
                     "10 + 1 ctrl (190)",
                     "93.9% F1 (Haiku batch b)",
@@ -1319,78 +1599,145 @@ def build_sections(mode: str, svgs: dict[str, str], payload: dict[str, Any]) -> 
                     "-0.2 [-2.4, +2.1] vs Format-CoT",
                     "0/10 beat Format-CoT",
                 ],
+                [
+                    "Crossover (Copilot)",
+                    "DROP-hard v1 (unsat.)",
+                    "GPT-6 Luna",
+                    "6 + 1 ctrl (105)",
+                    "72.7% F1 (Sonnet rep a)",
+                    "+10.9 [+7.4, +14.4]",
+                    "+3.3 [-0.6, +7.2] vs pooled Format-CoT",
+                    "0/6 beat pooled Format-CoT",
+                ],
+                [
+                    "Crossover (Copilot)",
+                    "DROP-hard v1 (unsat.)",
+                    "Claude Sonnet 5.5",
+                    "4 (60)",
+                    "82.8% F1 (Sonnet rep b)",
+                    "+15.8 [+12.0, +19.7]",
+                    "+6.2 [+3.1, +9.3] vs pooled Format-CoT",
+                    "2/2 Sonnet-self win (5-10x cost*)",
+                ],
+                [
+                    "Crossover (Copilot)",
+                    "ARC-hard v2 (unsat.)",
+                    "GPT-6 Luna",
+                    "6 + 1 ctrl (105)",
+                    "92.3% (Luna self rep a)",
+                    "+13.4 [+5.6, +21.8]",
+                    "+9.9 [+4.2, +16.2] vs Self-Refine",
+                    "2/6 beat best seed; 6/6 beat 1-call",
+                ],
+            ],
+        )
+
+        seven_q_table = md_table_aligned(
+            ["Synthesis Question", "Verdict", "Core Evidence Across Open-Weight and Hosted Campaigns"],
+            [
+                [
+                    "**1. Does searching for a specialized agent beat standard methods reliably?**",
+                    "**No**",
+                    "Only **6 of 52 (12%)** searches beat the strongest control (0/8 MMLU, 0/8 MGSM, 0/3 open DROP vs SC, 0/14 stock Copilot DROP, 0/6 DROP-hard Luna vs pooled Format-CoT; wins cluster on unsaturated ARC and Sonnet-for-Sonnet DROP-hard), with 2.5 to 11.8 pt replicate swings.",
+                ],
+                [
+                    "**2. Does choice of designer or choice of worker matter more?**",
+                    "**Worker (~2.5x; confounded in 2x2)**",
+                    "In the DROP-hard 2x2 crossover, the worker effect is **+8.2 F1 [+5.6, +11.0]** vs **+3.3 F1 [+1.7, +5.0]** for the designer (interaction **+4.7 [+1.7, +7.7]**; caveats: Amendment 2 confounded worker tier with family and `gpt-5.6-luna` split selection, and CIs omit `n = 2` run variance); open worker choice independently spans 47 to 79 pts vs 1 to 3 pts across working designers.",
+                ],
+                [
+                    "**3. Does size of designer or size of worker matter more?**",
+                    "**Worker capability & post-training**",
+                    "Open designer total and active parameters do not track top test score ($\\rho = -0.31$ to $+0.26$; 27B to 35B Qwen3.5 beats 117B to 121B models). For workers, reasoning RL beats raw parameter count (3.5B-active MoEs 57% to 65% vs 14.7B Phi-4 11% on ARC).",
+                ],
+                [
+                    "**4. Do designer results correlate with public leaderboards?**",
+                    "**Moderately positive**",
+                    "Artificial Analysis Intelligence Index rank correlates positively with open-panel test accuracy ($\\rho = +0.62$ MMLU, $+0.38$ MGSM) and consistency ($\\rho = +0.53$, $+0.57$). Copilot follows `Sonnet > Haiku > Luna` on DROP-hard, while `Luna > Haiku` on ARC-hard matches agentic sub-benchmarks (`AutomationBench-AA` 53% to 60% vs 35%).",
+                ],
+                [
+                    "**5. Must the designer be bigger, smaller, same-family, or self-design?**",
+                    "**Capability-tier match**",
+                    "Weak designers bottleneck strong workers (Haiku-for-Sonnet trails Sonnet-for-Sonnet by **-5.7 F1**), whereas bigger designers barely help weak workers (+1.0 on DROP-hard Luna at 60x designer cost). Self-design has no special advantage; cross-family pairing works cleanly.",
+                ],
+                [
+                    "**6. Do open models and Copilot models contradict each other?**",
+                    "**No**",
+                    "All three apparent divergences (Format-CoT sufficiency on stock DROP vs open Mistral-7B, worker-free DSLs on 11%-CoT Phi-4 vs 0/142 on 72%-CoT Luna, and vLLM context caps vs hosted content filters) resolve via worker capability and serving mechanics.",
+                ],
+                [
+                    "**7. Does benchmark saturation play a central role?**",
+                    "**Yes, centrally**",
+                    "Classic MMLU, MGSM, GPQA, stock DROP (94% to 95% Format-CoT), and stock 5x5 ARC (92% to 98% 1-call) sit at the ceiling, compressing real gains and turning 4k truncation or format mismatches into fake +13 to +28 pt wins; unsaturated splits immediately restored real signal.",
+                ],
             ],
         )
 
         q_table = md_table_aligned(
-            ["Question", "Question Focus", "Empirical Answer After One Year"],
+            ["Question", "Pre-Registered Focus", "Empirical Answer Across All 56 Search Cells"],
             [
                 [
                     "**Q1**",
                     "Does scaffolding still pay when models reason internally?",
-                    "**Mostly no.** Native single-call reasoning matches or beats every multi-call scaffold on MGSM (90.5% vs 90.6% Debate) and ARC (+10 to +26 over 4k scaffolds). Search pays clearly only on non-reasoning Phi-4 on ARC (+9.4 to +15.1).",
+                    "**Rarely on saturated tasks; conditionally on unsaturated ones.** Native single-call reasoning matches 7-call Debate on MGSM (90.5% vs 90.6%) and beats 4k scaffolds on ARC (+10 to +26). Scaffolding pays when the worker lacks reasoning (Phi-4 ARC +9.4 to +15.1) or on audited unsaturated tasks with a matched frontier designer (Sonnet DROP-hard +5.5/+6.2 vs pooled Format-CoT; ARC-hard v2 +8.5/+9.9).",
                 ],
                 [
                     "**Q2**",
                     "Where is the accuracy-cost crossover?",
-                    "**At 1-call Format-CoT on a small model.** On hosted DROP, Haiku 5.5 Format-CoT (94.8% F1 at 0.022 credits/q) dominates 5-to-7-call searched scaffolds (0.13 to 0.28 credits/q); frontier models add at most +1.6 F1 at 8x to 23x cost.",
+                    "**Upgrade and format the single-call worker first.** On stock DROP, Haiku Format-CoT (94.8% at 0.022 cr/q) dominates searched scaffolds; on DROP-hard, 1-call Sonnet Format-CoT (76.6% pooled at 0.54 cr/q) beats every multi-call Luna scaffold (best 72.7%), and Sonnet-for-Sonnet wins (+5.9 F1 mean vs pooled) cost 5x to 10x more (2.7 to 5.3 cr/q, including uneven `claude-sonnet-5` pre-call double-billing).",
                 ],
                 [
                     "**Q3**",
                     "Does unpenalized search know when to stop adding machinery?",
-                    "**No.** Without explicit token penalties, meta-agents routinely inflate call counts 5x to 12x (up to 45 calls/task on ARC and 54 calls/q on MGSM) even when accuracy plateaus at baseline level.",
+                    "**No.** Without explicit token penalties, meta-agents inflate call counts 4x to 12x (up to 45 calls/task on open ARC and 54 calls/q on MGSM) even when test accuracy plateaus at the baseline.",
                 ],
                 [
                     "**Q4**",
                     "Are internal reasoning and external scaffolding substitutes or complements?",
-                    "**Substitutes on open models; both inert on hosted DROP.** Native reasoning replaces 7-call Debate on MGSM and multi-call seeds on ARC; on hosted DROP, 3.4x reasoning tokens and 6x calls each move F1 by <0.5 points once format is specified.",
+                    "**Substitutes on open math/ARC; inert on stock DROP.** Native reasoning replaces multi-call seeds on MGSM and ARC; dialing hosted worker effort from low to high moves Format-CoT and searched designs by <=0.7 F1.",
                 ],
                 [
                     "**Q5**",
                     "Do discovered designs transfer across workers?",
-                    "**Only relative to weak baselines.** Transferred designs beat Self-Consistency by +4.6 to +14.1 F1 on unseen workers, but lose by -3.0 to -14.8 F1 against 1-call Format-CoT because code normalizers overfit the source worker.",
+                    "**Only relative to weak baselines.** Transferred designs keep +4.6 to +14.1 F1 leads over Self-Consistency on unseen workers, but trail 1-call Format-CoT by -3.0 to -14.8 F1 because programmatic post-processors overfit source-worker phrasing.",
                 ],
                 [
                     "**Q6**",
                     "What actually breaks in meta-agent search?",
-                    "**Silent semantics, not syntax.** Answer-first JSON schemas (59/60 broken on MGSM), brittle vote fallbacks, 4k JSON truncation of reasoning traces, 65k prompt-archive overflows, and output-parser mismatches dominate failures.",
+                    "**Silent semantics and platform shifts, not syntax.** Answer-first JSON schemas (59/60 broken on MGSM), brittle vote fallbacks, 4k JSON truncation, 65k prompt overflows, and hosted provider shifts (Haiku JSON content-filtering, hidden billed Sonnet pre-calls) dominate.",
                 ],
                 [
                     "**Q7**",
                     "What do discovered agents actually look like?",
-                    "**Ensembles, typed debate, metric normalizers, and occasional hardcoded solvers.** Standout wins either exploit executable feedback (ARC consensus/diagnostics), match evaluation formatting (Copilot DROP), or solve tasks directly in Python without the worker (gpt-oss-120b BFS on ARC).",
+                    "**Typed verification, metric normalizers, leave-one-out synthesis, dihedral ensembling, and occasional hardcoded DSLs.** Leave-one-out cross-validation over ARC examples emerged independently in 4 of 6 ARC-hard searches.",
                 ],
                 [
                     "**Q8**",
                     "Does designer scale or identity change design character?",
-                    "**Identity and active parameters shape style, but run variance is huge.** Designers are identifiable across tasks (60% via rationale, 49% via tokens), and higher active-parameter models build wider graphs, yet two runs of the same model can split between 66-line code and 17-line prompts.",
+                    "**Designer identity dictates code style; worker identity dictates errors.** Across 1,356 diagrams, rationales (65%) and code (54%) identify the designer across tasks. On DROP-hard, 98% of code nearest neighbors share the designer, while 100% of behavioral error neighbors share the worker.",
                 ],
                 [
                     "**Q9**",
                     "What predicts whether a generated agent performs well?",
-                    "**Validation score ($\\rho = 0.64$ to $0.93$), schema field order, and format alignment.** Static code/graph embeddings weakly predict within-run rank ($\\rho \\le 0.33$) and cannot safely prune evaluations without losing winners.",
+                    "**Validation score ($\\rho = 0.64$ to $0.93$), schema field order, and surface-form alignment.** Static code/graph k-NN surrogates weakly predict within-run rank ($\\rho \\le 0.33$) and lose 1 to 6 winners per benchmark if used for pruning.",
                 ],
             ],
         )
 
-        return f"""<!-- [YOUR WORDS] Optional opening personal hook: why revisit ADAS a year later, and what surprised you most. -->
-
-## Executive Summary and Scope
+        return f"""## Executive Summary and Scope
 
 Automated Design of Agentic Systems (ADAS) introduced Meta Agent Search {c("hu2024adas")}, where a meta-agent iteratively programs new multi-agent workflows in Python to orchestrate a fixed worker model across reasoning, math, reading comprehension, and visual abstraction tasks. The original campaign evaluated `gpt-3.5-turbo-0125`, a non-reasoning 2023 model, and reported test gains across every domain. One year later, modern open-weight and hosted models deliberate internally, follow structured schemas differently, and saturate many classic benchmarks on a single call.
 
-* Across our full replication and extension campaign, we generated and archived **973 new agent designs** (plus **164** original GPT-3.5 archive entries, totaling **1,090 distinct static dataflow diagrams**) spanning **22 open-weight vLLM searches** (~390+ H100 GPU-hours across 8 meta-agents from 14.8B to 120.7B total / 3.4B to 26.9B active parameters) and **16 hosted GitHub Copilot SDK cells** (12,548 AI credits, ~$125.48, across Claude Haiku 5.5, GPT-6 Luna, GPT-5.6 Luna, GPT-6.1 Sol, and Claude Sonnet 5.5).
-* Evaluated against Self-Consistency {c("wang2023selfconsistency")}, the classic reference baseline, **20 of 36** completed designer searches with held-out test evaluations clear statistical significance (95% paired bootstrap confidence intervals above zero).
-* Evaluated against the **strongest single-call or seed baseline** in each setting (LLM Debate {c("du2023improving")}, Quality-Diversity {c("pugh2016quality")}, or single-call Format-CoT), **only 2 of 36 searches win significantly**, both on ARC-AGI {c("chollet2019measure")} with non-reasoning **Phi-4** (+15.1 and +9.4 points over pooled Quality-Diversity).
+* Across our complete replication, reviewer-control, and designer-by-worker crossover campaigns, we generated and archived **1,243 new agent designs** (**1,133** designer-generated plus **110** random-recombination controls: `643` open-weight vLLM, `330` stock hosted Copilot [80 random], and `270` unsaturated crossover [30 random], plus `164` original GPT-3.5 archive entries = **1,356 distinct static dataflow diagrams**) across **52 designer searches and 4 random-recombination controls** (~390+ H100 GPU-hours on 8 open models from 14.8B to 120.7B parameters, and **106,961 AI credits**, ~$1,069.61, across hosted Claude and OpenAI models).
+* Evaluated against Self-Consistency {c("wang2023selfconsistency")}, the classic ADAS reference baseline, **31 of 52 (60%)** completed designer searches clear statistical significance (95% paired bootstrap confidence intervals above zero).
+* Evaluated against the **strongest single-call or seed baseline** in each setting (LLM Debate {c("du2023improving")}, Quality-Diversity {c("pugh2016quality")}, Self-Refine {c("madaan2023selfrefine")}, or pooled single-call Format-CoT), **only 6 of 52 (12%) searches win significantly**: two on open ARC {c("chollet2019measure")} with non-reasoning Phi-4 (+15.1 and +9.4), two on audited unsaturated `DROP-hard` (both Sonnet-for-Sonnet runs at +5.5 and +6.2 vs pooled Format-CoT; none of the 6 Luna `DROP-hard` runs clear pooled Format-CoT), and two on relabeled `ARC-hard v2` (+9.9 and +8.5 over Self-Refine, with a dihedral-orientation caveat on the +9.9 run).
+* On a pre-registered **2x2 designer-by-worker crossover** (`DROP-hard`), **the worker effect (+8.2 F1 [+5.6, +11.0]) outweighs the designer effect (+3.3 F1 [+1.7, +5.0]) by 2.5x**, with a **+4.7 F1 [+1.7, +7.7] interaction** showing that a stronger designer pays off mainly when paired with an equally strong worker; even the best multi-call scaffold on lightweight GPT-6 Luna (72.7%) loses to a single Format-CoT call on Claude Sonnet 5.5 (76.6% pooled). Caveat: under Amendment 2, replacing Haiku with sibling OpenAI `GPT-6 Luna` on a split filtered by `GPT-5.6 Luna` confounds worker tier with model family and split-selection bias, and question-only CIs omit `n = 2` run-to-run search variance.
 * On open-weight reasoning models, enabling **native internal reasoning** (`</think>` separated from JSON output) lifts single-call Chain-of-Thought {c("wei2022chain")} on MGSM {c("shi2023language")} by **+10.3 points** (80.2% to 90.5%), matching the 7-call LLM Debate ceiling (90.6%) that 238 searched designs could not surpass, and beats every 4k-JSON multi-agent scaffold on ARC by **+10 to +26 points** at under half the tokens.
-* On hosted models on DROP {c("dua2019drop")}, 30-generation ADAS searches beat Self-Consistency by **+12.8 to +25.4 F1**, yet a one-line prompt instruction matching the benchmark's span/digit F1 scorer (**Format-CoT**, 1 call) matches every Claude Haiku 5.5 winner (94.8% vs 95.1% and 93.4%) at **1/7th to 1/13th the cost** and outperforms **6 of 8** searches on GPT-6 Luna.
-* Static code inspection uncovered a catastrophic silent failure mode in which listing `answer` ahead of `thinking` in an agent's JSON output schema causes worker accuracy on MGSM to collapse below 50% in **59 of 60** designs (median **28.5%** vs **81.2%** when reasoning precedes the answer).
+* On stock hosted DROP {c("dua2019drop")}, **14 of 14** designer searches clear Self-Consistency (+2.8 to +25.4 F1), yet a one-line prompt instruction matching the F1 scorer (**Format-CoT**, 1 call) ties or beats **every single search** at **1/7th to 1/13th the cost**; meanwhile, static AST inspection of MGSM uncovered a silent schema-order bug where listing `answer` before `thinking` collapses accuracy below 50% in **59 of 60** designs (median **28.5%** vs **81.2%**).
 
 {fig_embed(0)}
 
 {summary_table}
-
-<!-- [YOUR WORDS] Add your perspective on how the worker capability landscape shifted between GPT-3.5 (2023) and 2025-2026 models. -->
 
 ## Worker and Domain Headroom
 
@@ -1401,10 +1748,8 @@ Before running evolutionary searches, we screened candidate open-weight and host
 * Hand-designed seed scaffolds yield task-conditional, non-monotonic gains on open models: on MGSM, 5 of 6 non-CoT seeds clear CoT + 5 points for both Mistral-7B (10.9% CoT to 28.1% best seed) and Qwen3-30B-A3B (74.2% to 88.3%), whereas on DROP, where original ADAS reported its largest GPT-3.5 gain (+13.6 F1), almost no seed clears CoT + 5 for modern open models and Step-Back costs Mistral-7B 19.5 F1 points.
 * On lightweight hosted models (Claude Haiku 5.5, GPT-6 Luna, GPT-5.6 Luna), hand-designed scaffolds add nothing at all across **72 seed-agent evaluations** (3 workers x 4 domains x 6 seeds), where **0 of 72** beat single-call CoT by 5 points and the mean delta is **-0.1 points** (median +0.1, range -7.9 to +4.9).
 * Prompting hosted models to reason step-by-step is equally redundant because bare prompting minus CoT averages **-0.1 points** (-2.1 to +1.9) across MGSM (91% to 94%), MMLU (94% to 96%), DROP (63% to 76% F1), and GPQA Diamond (84% to 89%), as these models allocate internal reasoning tokens regardless of prompt phrasing.
-* Hosted models also saturate ADAS's 20 validation tasks on ARC (Claude Haiku 5.5: 98% CoT, 100% Self-Refine; GPT-6 Luna: 90% CoT, 99% CoT-SC; GPT-5.6 Luna: 89% CoT, 100% Self-Refine), eliminating ARC search headroom on hosted endpoints.
-* In a controlled first-shot screen of 9 candidate designers (6 proposals each on MGSM at temperature 0.8), every modern reasoning model produced valid executable agent systems (4/6 to 6/6 usable; older non-reasoning Mixtral-8x7B managed 3/6), spontaneously adapted to multilingual inputs (8 of 47 designs translated non-English MGSM questions into English despite no seed doing so), and actively read worker capability metadata (18 of 47 rationales cited the worker's 14.2% baseline).
-
-<!-- [YOUR WORDS] Add your commentary on the 4 open-weight search panels and what running 643 open-model generations taught you. -->
+* Our pre-registered hosted **ARC validation screen** (`9` cells, `7,200` model calls, `811.7` credits) stopped mechanically before touching the 60 test tasks because every hosted worker breached both saturation ceilings on ADAS's 5x5 public ARC tasks: 5-pass stock code-CoT hit **94.0%** (Haiku 5.5), **94.0%** (GPT-6 Luna), and **89.0%** (GPT-5.6 Luna) against the `10% to 85%` eligibility band, 1-call Format-Explicit Code CoT hit **97%**, **98%**, and **92%** (above the `90%` ceiling, adding +8.0 [+1.0, +17.0] on Luna over stock code-CoT), and multi-call seeds reached **98% to 100%**. Direct-grid CoT trailed code-writing CoT by 4 to 8 points on every hosted worker.
+* In a controlled first-shot screen of 9 candidate open designers (6 proposals each on MGSM at temperature 0.8), every modern reasoning model produced valid executable agent systems (4/6 to 6/6 usable; older non-reasoning Mixtral-8x7B managed 3/6), spontaneously adapted to multilingual inputs (8 of 47 designs translated non-English MGSM questions into English despite no seed doing so), and actively read worker capability metadata (18 of 47 rationales cited the worker's 14.2% baseline).
 
 ## Open Weight Search Panels
 
@@ -1449,8 +1794,6 @@ We executed full ADAS evolutionary panels across four open-weight regimes chosen
 
 {fig_embed(2)}
 
-<!-- [YOUR WORDS] Reflect here on why internal reasoning tokens substitute for multi-call Python orchestration. -->
-
 ## Internal Reasoning versus External Scaffolding
 
 A central question for agentic systems in 2026 (Q1 and Q4) is whether multi-call Python scaffolding still pays off when the underlying worker is post-trained to reason internally, or whether standard JSON-structured agent harnesses artificially handicap reasoning models.
@@ -1467,79 +1810,98 @@ A central question for agentic systems in 2026 (Q1 and Q4) is whether multi-call
 
 {fig_embed(3)}
 
-<!-- [YOUR WORDS] Add your reflections on running ADAS locally via GitHub Copilot SDK and uncovering the DROP answer-format effect. -->
-
 ## Hosted Models and the Answer Format Mirage
 
-To test ADAS on modern commercial lightweight and frontier models without local GPUs, we built an OpenAI-compatible gateway over the GitHub Copilot SDK (verified in Phase 0 to add at most ~45 input tokens of overhead per call, zero hidden sub-agent calls, and exact per-token credit billing). Following our pre-registered screening rule, DROP {c("dua2019drop")} was the only benchmark among MGSM, MMLU, DROP, and GPQA with sub-85% CoT scores (62.6% to 74.7% F1), so we ran a multi-phase campaign with Claude Haiku 5.5 and replicated it on GPT-6 Luna.
+To test ADAS on modern commercial lightweight and frontier models without local GPUs, we built an OpenAI-compatible gateway over the GitHub Copilot SDK (verified in Phase 0 to add at most ~45 input tokens of overhead per call, zero hidden sub-agent calls, and exact per-token credit billing). Following our pre-registered screening rule, stock DROP {c("dua2019drop")} was the only benchmark among MGSM, MMLU, DROP, and GPQA with sub-85% CoT scores (62.6% to 74.7% F1), so we ran a multi-phase campaign with Claude Haiku 5.5 (8,724 credits) and replicated it across 20 cells with GPT-6 Luna (3,842 credits, ~242,500 calls).
 
 * At face value, ADAS reproduced dramatically on hosted DROP: Claude Haiku 5.5 designing for itself (30 generations, 128 validation / 300 test questions) discovered *Token-F1 Minimum Bayes Risk Selection* (**95.1% test F1**, **+14.7 [+11.4, +18.3]** over Self-Consistency) in replicate a and *Evidence-Weighted Contrastive Selection* (**93.4% test F1**, **+12.8 [+9.5, +16.3]** over Self-Consistency) in replicate b.
 * Running a 40-generation **random recombination control** (splicing archive members without a designer LLM) never exceeded the best seed on validation in either campaign (78.3% vs 78.5% on Haiku, test **-1.8 [-4.7, +1.2]** vs SC; 65.6% vs 65.9% on GPT-6 Luna, test **-0.3 [-2.2, +1.6]** vs SC), proving that the LLM designer rather than archive selection noise generated the +13 to +25 F1 jump.
-* Reading the discovered code and prompts exposed that **the entire gain on hosted DROP is answer formatting**. Replicate a reimplemented DROP's F1 string normalizer (stripping articles, converting number words to digits) to select minimum-risk spans, while replicate b instructed every worker to output bare digits and verbatim minimal spans (cues present in 29/30 and 30/30 generated designs, vs 0/40 random recombinations).
-* Adding a single sentence of minimal-span formatting instructions to stock single-call CoT (**Format-CoT**) lifts Claude Haiku 5.5 from 82.8% to **94.8% test F1** (**+12.1 [+8.8, +15.4]**), statistically tied with both 30-generation searched scaffolds (**+0.3 [-1.0, +1.7]** and **-1.4 [-3.2, +0.3]**) at **1/7th to 1/13th the per-question cost** (0.022 vs 0.151 and 0.283 credits/question).
-* Executing a full **8-search replication on GPT-6 Luna** confirmed the mirage across sequential (1 proposal/round, 15 gens) and parallel batch-3 (3 proposals/round, 5 rounds = 15 gens) searches with both GPT-6 Luna self-design and Claude Haiku 5.5 designing for Luna: **8 of 8 searches cleared +5 F1 over Self-Consistency** (+5.9 to +25.4 F1), yet **0 of 8 beat 1-call Format-CoT** (94.0% F1) and **6 of 8 scored significantly below Format-CoT** (-3.9 to -19.3 F1).
-* Designer identity strongly governed whether format normalization was discovered on GPT-6 Luna: Claude Haiku 5.5 embedded explicit format cues in **41 of 60** designs across its 4 runs (reaching 90.1% to 93.9% test F1 in 3 of 4 runs), whereas GPT-6 Luna self-design included format cues in only **14 of 60** designs (peaking at 80.7% test F1, 13 to 19 points below Format-CoT). Proposing 3 designs per round (`batch3`) matched sequential search accuracy in ~40% of wall-clock hours with zero within-round near-duplicates.
-* On the **accuracy-vs-cost Pareto frontier (Q2)**, a lightweight hosted model with 1-call Format-CoT (Haiku 5.5 at **94.8% F1 and 0.022 credits/q**) dominates every multi-call searched workflow. Scaling to frontier plain models yields diminishing returns: **GPT-6.1 Sol Format-CoT** reaches **96.5% F1** (**+1.6 [+0.2, +3.3]**) at **8.4x the cost** (0.184 credits/q), while **Claude Sonnet 5.5 Format-CoT** scores **94.1% F1** (-0.7) at **23x the cost** (0.508 credits/q).
-* Varying **worker reasoning effort (Q4)** from low (54 reasoning tokens) to high (182 reasoning tokens, 3.4x) on Haiku 5.5 shifts stock CoT (+0.5), Format-CoT (+0.3), and replicate a's 6-call design (+0.2) by at most half a point; running fresh 20-generation searches at low and high worker effort lands at 90.8% (-3.6 vs Format-CoT) and 94.8% (0.0 vs Format-CoT), and on GPT-6 Luna at 76.3% (-18.4) and 72.5% (-22.5).
-* Evaluating **cross-worker transfer (Q5)** showed that moving Haiku's selected MBR design to GPT-6 Luna and GPT-5.6 Luna retains a **+14.1** and **+12.2 F1** lead over Self-Consistency (which standard ADAS methodology counts as successful transfer), yet drops **-9.6 [-14.1, -5.3]** and **-6.8 [-10.8, -3.1]** *below* 1-call Format-CoT on those target workers (and transferring Luna's selected design to Haiku and GPT-5.6 Luna trails Format-CoT by **-3.0** and **-14.8 F1**), because programmatic post-processing overfits the source worker's phrasing while natural-language format instructions generalize across models.
+* Reading the discovered code and prompts exposed that **the entire gain on stock hosted DROP is answer formatting**: replicate a reimplemented DROP's F1 string normalizer (stripping articles, converting number words to digits) to select minimum-risk spans, while replicate b instructed every worker to output bare digits and verbatim minimal spans (cues present in 29/30 and 30/30 generated designs, vs 0/40 random recombinations).
+* Adding a single sentence of minimal-span formatting instructions to stock single-call CoT (**Format-CoT**) lifts Claude Haiku 5.5 from 82.8% to **94.8% test F1** (**+12.1 [+8.8, +15.4]**) and GPT-6 Luna from 70.2% to **94.0% test F1** (**+23.8 points**), matching Haiku's 30-generation searched scaffolds (**+0.3 [-1.0, +1.7]** and **-1.4 [-3.2, +0.3]**) at **1/7th to 1/13th the per-question cost** (0.022 vs 0.151 and 0.283 credits/question).
+* Executing a full **8-search replication on GPT-6 Luna** across sequential (1 proposal/round, 15 gens) and parallel `batch3` (3 proposals/round from one archive snapshot, 5 rounds = 15 gens) modes confirmed both the headline and the explanation: **8 of 8 searches cleared +5 F1 over Self-Consistency** (+5.9 to +25.4 F1), yet **0 of 8 beat 1-call Format-CoT** (94.0% F1) and **6 of 8 scored significantly below Format-CoT** (-3.9 to -19.3 F1). Proposing 3 designs per round matched sequential accuracy with zero within-round near-duplicates.
+* Decomposing all 300 GPT-6 Luna test scores into exact matches, partial credit (e.g., `"5 yards"` vs `"5"` scoring 0.67), and zero-F1 failures pinpointed *why* Claude Haiku 5.5 designs beat GPT-6 Luna self-designs (**89.8% vs 78.5%** mean test F1): stock CoT loses 15.8 points to partial credit and 14.0 points to zeros (42 of 300 questions). GPT-6 Luna's own designs asked for a *"concise"* answer matching the expected answer *type*, recovering 35% to 70% of partial-credit loss while leaving zero-scored failures untouched (**43 to 46 zeros**, of which 1-call Format-CoT answers **34 to 38** *exact*!). By contrast, Haiku's winning designs appended a Format Normalizer (authored with `temperature=0.0`, though the Copilot SDK ignores `temperature` and serves provider defaults across all hosted calls and seeds) stripping units, currency symbols, and commas, cutting zero-F1 questions down to **12 to 14**.
+* On the **accuracy-vs-cost Pareto frontier (Q2)**, a lightweight hosted model with 1-call Format-CoT (Haiku 5.5 at **94.8% F1 and 0.022 credits/q**) dominates every multi-call searched workflow on stock DROP; scaling to **GPT-6.1 Sol Format-CoT** adds **+1.6 F1 [+0.2, +3.3]** (96.5%) at **8.4x the cost** (0.184 credits/q), while **Claude Sonnet 5.5 Format-CoT** scores **94.1% F1** (-0.7) at **23x the cost** (0.508 credits/q; note that Copilot billed a hidden `claude-sonnet-5` pre-call on Sonnet worker requests, inflating Sonnet's apparent per-call cost by ~63% to 81%).
+* Varying **worker reasoning effort (Q4)** from low to high shifts Format-CoT and searched designs by <=0.7 F1 on both Haiku 5.5 and GPT-6 Luna (high effort adds +3.1 [+1.0, +5.3] to Luna's plain CoT *only* while the format is wrong), and **cross-worker transfer (Q5)** keeps +4.6 to +14.1 F1 leads over Self-Consistency on unseen workers while trailing 1-call Format-CoT by **-3.0 to -14.8 F1**.
 
 {svg_embed("arch_copilot_haiku_mbr.svg", "Static dataflow diagram of Claude Haiku 5.5 Token-F1 Minimum Bayes Risk Selection on DROP", "Figure 5a. Claude Haiku 5.5 replicate a winner (Token-F1 Minimum Bayes Risk Selection, gen 7, 95.1% F1): five diverse candidate extractors plus a programmatic Python MBR voter normalizing articles and numerals, matched in 1 call by Format-CoT (94.8% F1).")}
 
 {fig_embed(4)}
 
-<!-- [YOUR WORDS] Share your engineering lessons from debugging silent failures in automated code-generating agent loops. -->
+## Designer and Worker Crossover on Unsaturated Splits
+
+Because ceiling compression (~94% to 98% one-call accuracy) masked genuine architectural differences on stock hosted benchmarks, we pre-registered a **designer-by-worker crossover campaign** (`16` searches + `2` random controls, `270` generated designs, `93,424` total AI credits across ~346,000 model calls over 66 wall-clock hours) on two newly constructed, unsaturated splits where no fixed baseline approaches the ceiling:
+
+* **`DROP-hard v1` (428 questions: 128 validation / 300 test):** Filtered from 7,772 unused DROP dev questions answered twice with Format-CoT by held-out GPT-5.6 Luna (1,124 candidates with mean F1 < 1.0), audited for gold-label validity by held-out GPT-6.1 Sol (discarding incorrect and ambiguous keys to retain 807 clean items), and sampled (`drophard-134db743-v1`). Validation Format-CoT sits at **68.8%** for GPT-6 Luna and **74.5%** for Claude Sonnet 5.5.
+* **`ARC-hard v2` (101 tasks: 30 validation / 71 test x 2 passes = 142 test task runs):** Built from all single-test ARC-AGI-1 public evaluation tasks with grids up to 12x12, each transformed under a deterministic task-seeded color permutation (`1` to `9`) and one of the 8 dihedral rotations/reflections (`arcsplit-cceb9854-f8002623-v1`) to limit memorization and avoid public-file content filters. Validation CoT sits at **65.0%**, 1-call Format-Explicit Code CoT at **70.0%**, and best multi-call seed Self-Refine at **83.3%** on GPT-6 Luna. (Under pre-registered Amendments 1 to 3, GPT-6 Luna replaced Claude Haiku 5.5 as the weaker worker after Copilot began content-filtering 100% of Haiku JSON worker replies, Claude Sonnet 5.5 ran as the stronger worker on DROP-hard only due to ~6.6 credits/call ARC costs, and seed test runs were shared per worker.)
+
+### DROP hard v1 Crossover
+
+* **Worker capability outweighs designer capability by 2.5x, with a strong positive interaction (and key Amendment 2 caveats):** in the 2x2 factorial (`Haiku 5.5` vs `Sonnet 5.5` designers x `GPT-6 Luna` vs `Sonnet 5.5` workers, replicates averaged), the **worker main effect is +8.2 F1 [+5.6, +11.0]**, the **designer main effect is +3.3 F1 [+1.7, +5.0]**, and the **interaction is +4.7 F1 [+1.7, +7.7]**. Three methodological caveats qualify these estimates: (a) under Amendment 2, replacing Haiku with OpenAI `GPT-6 Luna` on a split filtered by sibling `GPT-5.6 Luna` confounds worker tier with model family and split-selection bias; (b) only one frontier designer (`Sonnet`, same family as the Sonnet worker) was tested; and (c) bootstrap CIs resample the 300 test questions only, omitting `n = 2` run-to-run search variance.
+* **No designer beat pooled 1-call Format-CoT on GPT-6 Luna, and a frontier designer did not beat lightweight Haiku:** designing for GPT-6 Luna, Claude Sonnet 5.5 (**72.7%** and **71.0%** test F1) and Claude Haiku 5.5 (**71.2%** and **70.5%**) tied (**+1.0 [-1.4, +3.3]**), even though Sonnet cost **480 to 840 designer credits/search** versus ~10 for Haiku. Against the pooled two-run Format-CoT baseline (**69.5%**: 68.0% Run 1, 70.9% Run 2), all four outside-designer runs are non-significant (+1.1 to +3.3; earlier single-run reporting against Run 1 alone put Sonnet rep a at +4.8 [+0.6, +9.0], which drops to **+3.3 [-0.6, +7.2]** when pooled). Both beat GPT-6 Luna self-design (**61.8%** and **65.5%**) by **+7.3 to +8.3 F1**, while Luna self-design trailed pooled Format-CoT (-7.7 and -4.0) and matched random recombination (**61.6%**). Even the best multi-call workflow on Luna (72.7% at 0.063 credits/q) scored below a single plain Format-CoT call on Sonnet (**76.6%** pooled: 76.2% / 77.0% at 0.544 credits/q).
+* **A strong worker requires a matched strong designer to beat 1-call Format-CoT:** Claude Sonnet 5.5 designing for itself achieved **82.1% and 82.8% test F1**, beating pooled Sonnet Format-CoT (**76.6%**) in both replicates (**+5.5 [+2.2, +8.6]** and **+6.2 [+3.1, +9.3]**), the **first clear Copilot win over Format-CoT** in the entire project, at **5x to 10x** Format-CoT's reported credit cost (2.73 and 5.26 credits/question; note that uneven `claude-sonnet-5` pre-call double-billing inflated affected Sonnet calls by +63% to +81%). By contrast, lightweight Haiku 5.5 designing for Sonnet (**75.8%** and **77.7%**) stalled at pooled Format-CoT (**-0.8** and **+1.1**) and fell **-5.7 F1 [-7.9, -3.5]** behind Sonnet self-design.
+* **Empty-worker verification:** across the five DROP-hard cells audited with `worker_free_check` (35 seed runs and 75 generated designs), **0 of 75** designs scored anything without the worker; the remaining six DROP-hard cells (including both `Sonnet -> Sonnet` runs) were blocked by a file-level content-exclusion policy and remain queued for audit.
+
+### ARC hard v2 Crossover
+
+* **Every search beat the 1-call control by +11.3 to +20.4 points, and a stronger Claude designer helped the weaker worker:** on GPT-6 Luna, all six searches beat 1-call Format-Explicit Code CoT (**71.8%**) with 95% CIs far above zero, though multi-call seeds already capture much of that gap (Self-Refine **82.4%**, random recombination **81.7%**). Averaged across replicates, **Claude Sonnet 5.5** (**90.8%** and **86.6%**, mean **88.7%**) outperformed **Claude Haiku 5.5** (**83.8%** and **84.5%**, mean **84.2%**) by **+4.6 points [+0.7, +8.8]**, with Haiku staying within noise of Self-Refine (+1.4 and +2.1).
+* **Cross-family rank inversion and genuine test-time algorithms:** **GPT-6 Luna designing for itself** tied Sonnet on average (**87.7%** mean; Sonnet minus Luna **+1.1 [-2.1, +4.2]**) and discovered the highest-scoring workflow of the entire crossover in replicate a: ***Dihedral-Frame Equivariant Synthesis* (92.3% test, +9.9 [+4.2, +16.2] over best seed Self-Refine, +20.4 [+12.0, +28.9] over 1-call control)**. At the same time, replicate variance remained wide: Luna's replicate b selected a design at **83.1%** (+0.7 vs Self-Refine), missing a **90.1%** design in its own top-5 archive due to 30-task validation noise (1 task = 3.3 points).
+* **Convergent discovery of leave-one-out validation, plus an orientation-relabeling caveat:** four of the six ARC-hard searches (`Sonnet a` in 13/15 generations, `Haiku a`, and both `Luna` runs) **independently invented leave-one-out cross-validation** over demonstration pairs, synthesizing Python `transform` code while withholding one training pair and scoring candidates on the held-out pair (*Leave-One-Out Validated Cross-Pollination Consensus*, **90.8%**). Meanwhile, Luna's *Dihedral-Frame Equivariant Synthesis* queries the worker across all 8 rotated/reflected frames and maps programs back; because one of those 8 frames inverts ARC-hard v2's geometric relabeling (while colors stay permuted), part of its 92.3% score may combine orientation recall with equivariant ensembling.
+* **Zero worker-free shortcuts (`cpx_aattrib_archard_gpt-6-luna`):** re-running all six selected ARC-hard designs on all 142 test task runs with `--worker_disabled` produced **0 crashes and 0 / 142 correct grids (0.0%)** for every selection (versus 3.2 to 9.1 worker calls/run in normal evaluation), confirming 100% of the accuracy comes from worker-synthesized programs.
+
+{svg_embed("arch_xover_drop_sonnet.svg", "Static dataflow diagram of Claude Sonnet 5.5 Dual-Independent-Pipeline with Exemplar-Guided Reconciliation on DROP-hard", "Figure 6a. Claude Sonnet 5.5 self-design winner on unsaturated DROP-hard (Dual-Independent-Pipeline with Exemplar-Guided Reconciliation, gen 9, 82.8% test F1): first hosted design to beat pooled 1-call Format-CoT (+6.2 F1), at 5.26 credits/question (includes platform double-billing).")}
+
+{svg_embed("arch_xover_arc_dihedral.svg", "Static dataflow diagram of GPT-6 Luna Dihedral-Frame Equivariant Synthesis on ARC-hard v2", "Figure 6b. GPT-6 Luna self-design winner on unsaturated ARC-hard v2 (Dihedral-Frame Equivariant Synthesis, gen 9, 92.3% test, +9.9 over best seed): synthesizes transform programs across all 8 dihedral symmetries, scores on demonstrations, and repairs once (0/142 with worker disabled).")}
+
+{fig_embed(5)}
 
 ## What Breaks in Automated Agent Search
 
-Tracking failure modes across 38 search cells (Q6) showed that modern LLMs rarely fail to emit syntactically valid JSON or Python; instead, searches are degraded by **silent semantic bugs**, **schema-order traps**, **archive context bloat**, and **evaluation-parser mismatches**.
+Tracking failure modes across all **56 search cells** (Q6) showed that modern LLMs rarely fail to emit syntactically valid JSON or Python; instead, searches are degraded by **silent semantic bugs**, **schema-order traps**, **archive context bloat**, **evaluation-parser mismatches**, and **live provider harness shifts**.
 
 * Declaring **answer-before-reasoning field ordering** destroys math performance because `LLMAgentBase` renders requested `output_fields` into the worker's JSON prompt in the exact list order written by the designer. On MGSM, **60 of 238** generated designs declared no reasoning field ahead of `answer` (e.g., `['answer', 'thinking', 'confidence']` or `['answer', 'expression']`), and **59 of those 60 scored below 50% on validation (median 28.5%)**, compared to **8 of 177** reasoning-first designs (median **81.2%**).
 * Field-order inversion is a **persistent model-specific designer habit**: Nemotron-3-Nano placed `answer` first in **30/30** MGSM designs and **29/30** MMLU designs; gpt-oss-20b did so in **28/30** MGSM designs; gpt-oss-120b in **2/30**; and all four Qwen designers in **0/118**. Because single-letter MMLU recall barely suffers when answering first (50% to 59% validation), the habit stayed hidden on MMLU and caused catastrophic collapse only when multi-step calculation was required on MGSM.
 * Silent **parsing and voting fallback bugs** outnumber crashes: on MMLU, **22 of 30** Nemotron-3-Nano designs and **6 of 30** gpt-oss-20b/Qwen3-30B designs ran with zero Python exceptions yet scored near random guessing (<30%) because custom vote-parsing code fell back to default wrong letters; on DROP, **18 of 30** Qwen3.5-35B-A3B and **11 of 30** gpt-oss-120b designs similarly scored below 30 F1.
 * Uncontrolled **archive prompt growth** overflows context windows because each archived ADAS generation appends 1.7k to 2.6k tokens to the meta-agent prompt (~60k+ tokens by generation 25 to 30), causing three 65,536-context open designers to fail every proposal after generations 23 to 25 on MMLU until upgraded to 131,072 context, and causing YaRN-extended Qwen3-14B to overflow on 42 of 90 attempts on MGSM (stopping at 28 generations). Similarly, Qwen3-30B-A3B truncated 42% of its MMLU designer proposals under a 4,096-token output cap before raising its designer cap to 12,288 tokens.
-* Unpenalized search breeds **runaway worker call counts and sandbox timeouts**: without a token penalty, designers routinely construct 32-to-104-call ensembles, and 13 MGSM test evaluations hit the 1-hour sandbox timeout until test caps were scaled dynamically to each design's validation runtime.
+* Unpenalized search breeds **runaway worker call counts and sandbox timeouts**: without a token penalty, designers routinely construct 32-to-104-call ensembles; 13 MGSM test evaluations hit the 1-hour sandbox timeout until test caps were scaled dynamically, and two ARC-hard designs spun CPU until halted by the 4-hour evaluation cap.
 * Strict **output-parser rules** masquerade as capability gaps in both stacks: on MMLU, 27% of Mistral-7B's CoT replies (`D. Mass and acceleration`) had no extractable letter under stock ADAS's strict regex (`64.5%` accuracy when parsed vs `47.2%` scored). On Copilot, Claude Haiku 5.5 frequently replied in Python dict syntax (`{{'answer': ...}}`) with unescaped apostrophes (`'officials' personalities'`), silently zeroing 2% to 9% of answers and depressing MMLU CoT from **95.6% to 87.8%** and GPQA from **85.4% to 81.2%** until repaired in the gateway.
-* Auditing **stock ADAS uncovered five silent harness bugs** that we fixed and regression-tested (222 offline end-to-end assertions) prior to campaigning: (1) numeric JSON values scored wrong on MGSM; (2) median of binary 0/1 per-question scores collapsing to 0 or 1; (3) analysis metadata leaking into blind designer prompts; (4) `vLLM 0.28` silently ignoring deprecated `guided_json`; and (5) in `_arc/search.py`, `exec(code, {{}}, locals)` hiding top-level imports and helper functions from `transform()`, unsafe `eval()`, in-place mutation of shared task grids, and a `test_iuput` attribute typo.
-* Our fidelity audit also documented two intentional protocol differences in our open panels (an informed worker-accuracy note in the designer prompt and strict JSON schema replies omitting `reflection` carryover), with a blind stock-format MGSM control (`pmg_qwen3.5-35b-a3b_stock`, Batch 15 Control C) queued to verify their neutrality; on Copilot, operational lessons included pacing calls (rate-limited Sonnet retries still billed 339 credits), holding `caffeinate -s` across sleep cycles, and disabling Claude Opus 5.5 after the endpoint rejected the ADAS worker system prompt with HTTP 400.
+* **Hosted APIs shift beneath long-running campaigns:** between October and November 2026, Copilot began withholding **100%** of Claude Haiku 5.5 worker replies requesting JSON (`finish_reason: content_filter` with empty/placeholder text; 2,329 of 2,700 calls blocked in voided wave 1, while Haiku *designer* calls saw only 2.4% filtering), ignored `temperature` across all SDK calls, billed a hidden `claude-sonnet-5` pre-call on 71,394 of 89,264 Claude Sonnet 5.5 requests (+63% to +81% cost per affected call), rejected ADAS worker system prompts on Claude Opus 5.5 with HTTP 400, and experienced a 3-hour service outage across the 346k-call crossover run. A post-campaign code audit also caught and fixed `LLMAgentBase.query` swallowing HTTP 422 / bare-scalar worker errors as empty answers and unpacking JSON keys in arrival order rather than `output_fields` order.
+* Auditing **stock ADAS uncovered five silent harness bugs** fixed and locked down with 222+ offline end-to-end checks prior to campaigning (numeric JSON answers on MGSM, binary median collapse, blind-prompt metadata leaks, `vLLM 0.28` `guided_json` no-ops, and `_arc/search.py` `exec()` scope / `eval()` / grid-mutation / `test_iuput` bugs), while our fidelity audit's blind stock-format MGSM control (`pmg_qwen3.5-35b-a3b_stock`) remains queued on our HPC cluster.
 
-{svg_embed("arch_mgsm_answer_first.svg", "Static dataflow diagram of Nemotron-3-Nano answer-first MGSM design", "Figure 6a. Anatomy of a silent failure: Nemotron-3-Nano's MGSM selection (gen 23, 44.6% test, -46.9 vs Debate). Amber nodes flag LLMAgentBase instances where 'answer' is requested before 'thinking', suppressing chain-of-thought deliberation.")}
+{svg_embed("arch_mgsm_answer_first.svg", "Static dataflow diagram of Nemotron-3-Nano answer-first MGSM design", "Figure 7a. Anatomy of a silent failure: Nemotron-3-Nano's MGSM selection (gen 23, 44.6% test, -46.9 vs Debate). Amber nodes flag LLMAgentBase instances where 'answer' is requested before 'thinking', suppressing chain-of-thought deliberation.")}
 
-{fig_embed(5)}
-
-<!-- [YOUR WORDS] Add your interpretation of what the 1,090-diagram embedding analysis says about how LLMs explore code space. -->
+{fig_embed(6)}
 
 ## Geometry of the Discovered Design Space
 
-Because test accuracy compresses near benchmark ceilings or format plateaus, scalar fitness hides whether different meta-agents explore genuinely different architectures (Q7, Q8, Q9). We embedded all **1,090 distinct designs** (973 newly generated + 164 original GPT-3.5 entries) across **seven static representations** (12 canonical AST features + diagram traits, canonical AST pq-grams {c("augsten2005approximate")} correlating with exact tree edit distance at $\\rho = 0.81$, Weisfeiler-Lehman dataflow graph kernels {c("shervashidze2011weisfeiler")}, raw code TF-IDF tokens, `all-MiniLM-L6-v2` prompt embeddings, `gte-modernbert-base` full-`forward()` code embeddings {c("warner2024modernbert")}, and rationale embeddings) plus within-benchmark **behavioral error-set Jaccard** distance.
+Because test accuracy compresses near benchmark ceilings or format plateaus, scalar fitness hides whether different meta-agents explore genuinely different architectures (Q7, Q8, Q9). We embedded all **1,356 distinct diagrams** (`1,243` newly generated/control designs across open-weight, hosted, and crossover campaigns + `164` original GPT-3.5 entries) across **seven static representations** (12 canonical AST features + diagram traits, canonical AST pq-grams {c("augsten2005approximate")} correlating with exact tree edit distance at $\\rho = 0.81$, Weisfeiler-Lehman dataflow graph kernels {c("shervashidze2011weisfeiler")}, raw code TF-IDF tokens, `all-MiniLM-L6-v2` prompt embeddings, `gte-modernbert-base` full-`forward()` code embeddings {c("warner2024modernbert")}, and rationale embeddings) plus within-benchmark **behavioral error-set Jaccard** distance (computed over held-out test questions for open vLLM panels and over validation questions for lean-tested Copilot campaigns).
 
-* Meta-agents leave **recognizable cross-task fingerprints in prose and lexical style far more than in graph wiring (Q8)**: 1-nearest-neighbor classification across *unseen benchmarks* identifies which designer wrote a workflow at **60.1%** from rationales (permutation null 8.1%), **49.2%** from code tokens (null 7.9%), and **45.2%** from ModernBERT code embeddings (null 6.5%), but drops to **25.1%** on pure Weisfeiler-Lehman dataflow topology (null 9.5%). Across independent replicates on the same task (Copilot Luna), cross-run designer identification reaches **77% to 83%** across every static view (null 36% to 41%).
+* Meta-agents leave **recognizable cross-run and cross-benchmark fingerprints in prose and code far more than in graph wiring (Q8)**: across all experiments, **5-nearest-neighbor classification** excluding the same run identifies which designer wrote a workflow at **65.0%** from rationales (permutation null 11.2%), **58.2%** from code tokens (null 11.2%), and **53.7%** from ModernBERT code embeddings (null 10.8%), dropping to **31.2%** on pure Weisfeiler-Lehman dataflow topology (null 10.9%). Restricting neighbors strictly to **unseen benchmarks** (excluding same-benchmark Copilot replicates) preserves the exact pattern: **65.2%** rationale (null 15.1%), **56.2%** code tokens (null 16.4%), **53.2%** ModernBERT code (null 15.6%), and **30.3%** WL graph topology (null 15.4%).
+* **Designers write their own signature code regardless of the worker, while the worker dictates which questions fail:** in the `DROP-hard` 2x2 crossover (`120` generated designs across `8` runs), **7 of 7 static views** group designs by *designer* rather than *worker*; under ModernBERT code embeddings, **98.1%** of a design's 5 nearest neighbors from other runs share the **same designer** versus **36.3%** sharing the **same worker** (`42.9%` expected by chance). Under **behavioral error overlap** (validation questions), the relationship flips completely: **100.0%** of nearest neighbors share the **same worker** versus **47.5%** sharing the designer (`0.0%` same designer on the other worker)!
 * Within-designer **run-to-run variance can still exceed cross-designer structural differences**: in Phase 2 on DROP, identical prompts to Claude Haiku 5.5 produced a deeply programmatic workflow family in replicate a (median **66 statements**, structural depth **10**, question-type routing in 11/30 designs) and a flat prompt-only family in replicate b (median **17 statements**, depth **0**, role specialization in 29/30 designs) that achieved the same test F1 (95.1% vs 93.4%).
 * **Active parameter count, rather than total MoE size**, tracks multi-agent breadth on open models: dense 14.8B and 26.9B Qwen designers build larger topologies (up to 6.9 agents/design) than 3.4B-to-5.7B-active MoEs (gpt-oss-120b writes no larger graphs than gpt-oss-20b despite 5.6x total parameters), while Nemotron-3-Super pairs few static roles with high loop multiplicity (~35 calls/question on both MMLU and MGSM).
-* Static **code similarity predicts shared failure modes** only when designs genuinely diversify: Mantel Spearman correlation between ModernBERT code distance and per-question error overlap is strong on **ARC ($\\rho = 0.68$)** and **Copilot Haiku DROP ($\\rho = 0.70$)**, modest on open MMLU ($\\rho = 0.29$), MGSM ($\\rho = 0.25$), and DROP ($\\rho = 0.22$), and near zero on Copilot Luna ($\\rho = -0.09$).
-* Substantial **search compute goes to re-evaluating near-copies**, yet small edits can trigger large score swings: **10% to 22%** of open-model validation worker calls on MMLU, MGSM, and DROP, and **59%** on Copilot Haiku DROP (**32%** on Copilot Luna; **0%** on ARC), evaluate near-identical duplicates or prompt-only edits of earlier archive designs. At the same time, the fitness landscape on DROP is rugged, where **52.9%** of near-identical or prompt-only child designs move validation F1 by more than 10 points (median absolute gap **10.5 F1**, exceeding random pairs at **8.7 F1**).
-* Static **code embeddings are too weak to prune candidate evaluations safely (Q9)**: leave-one-generation-out k-NN surrogates achieve within-run rank correlations of only $\\rho = -0.10$ to $0.33$ across all seven static layers, and rejecting candidates predicted below a run's running median discards **8% to 88%** of top-quartile designs while losing **1 to 6 actual validation winners** per benchmark.
+* Static **code similarity predicts shared failure modes** mainly when designs diversify structurally: Mantel Spearman correlation between ModernBERT code distance and per-question error overlap is strong on **open ARC ($\\rho = 0.68$)** and **Copilot Haiku DROP ($\\rho = 0.70$)**, moderate on **DROP-hard ($\\rho = 0.28$)**, open MMLU ($\\rho = 0.29$), MGSM ($\\rho = 0.25$), and DROP ($\\rho = 0.22$), and weak on ARC-hard v2 ($\\rho = 0.10$) and stock Luna DROP ($\\rho = -0.09$).
+* Substantial **search compute goes to re-evaluating near-copies**, and **static embeddings cannot safely prune evaluations (Q9)**: **10% to 35%** of validation worker calls across MMLU, MGSM, DROP, and DROP-hard (**59%** on stock Haiku DROP; **14%** on ARC-hard v2; **0%** on open ARC) evaluate near-identical duplicates or prompt-only edits, yet 52.9% of near-identical edits on open DROP swing validation F1 by >10 points, and causal prefix-only k-NN surrogates ($\\rho \\le 0.33$) lose **1 to 6 actual validation winners** per benchmark.
 
-<!-- [YOUR WORDS] Conclude in your own voice: what should the agentic ML community build, stop doing, or rethink next? -->
+## Synthesis Seven Core Questions and Takeaways
 
-## Research Questions and Takeaways
+Synthesizing all **52 designer searches**, **4 random controls**, **batch-15 reviewer controls**, and the **1,356-diagram structural analysis** directly answers both the seven overarching synthesis questions from our post-crossover study assessment and our nine pre-registered research questions (`Q1` to `Q9`) {c("sutton2019bitter")}.
 
-Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram structural analysis together yields direct answers to our nine pre-registered research questions (`Q1` to `Q9`) and concrete takeaways for agentic system design {c("sutton2019bitter")}.
+{seven_q_table}
 
 {q_table}
 
 ### Key Takeaways
 
-* Always benchmark automated agent search against the **strongest single-call and seed baselines**, never Self-Consistency alone, because switching the reference baseline from Self-Consistency to the strongest seed or format-matched CoT flips the headline win rate across our 36 searches from **20/36 (56%)** to **2/36 (6%)**.
-* Audit **answer-format alignment and output parsers** before claiming architectural discovery, since a one-sentence Format-CoT instruction matched 30 generations of evolutionary search on DROP at **8% to 15%** of the inference cost and parser fixes shifted MMLU and GPQA baselines by **4 to 8 points**.
-* Never force reasoning models to emit chain-of-thought inside capped JSON strings; separating native `<think>...</think>` channels from structured output eliminates **22% to 45%** call truncation and lets a single worker call match or beat 5-to-7-call debate and ensemble scaffolds at under half the token budget.
-* Reserve multi-agent code search for **non-reasoning workers or tasks with executable ground-truth feedback**, as ADAS delivered large, genuine gains (**+9.4 to +15.1 points**) specifically when the worker lacked native deliberation (Phi-4) and candidate programs could be verified against input-output examples (ARC).
-* Run a zero-cost **empty-worker audit (`worker_free_check`)** whenever generated workflows execute Python, because strong meta-agents can earn benchmark points by hardcoding domain solvers inside `forward()` (solving **7 of 60** ARC test tasks with zero worker calls), measuring designer domain knowledge rather than worker orchestration.
-* Enforce **reasoning-before-answer schema field order and archive context budgets** in agentic frameworks: rejecting `answer`-first JSON schemas prevents **59 of 60** catastrophic math collapses, and summarizing or pruning the prompt archive is essential beyond ~20 generations on 64k-context models.
+* Always benchmark automated agent search against the **strongest single-call and seed baselines** (pooling repeated baseline runs), never Self-Consistency alone, because switching from Self-Consistency to the strongest seed or pooled format-matched CoT flips our headline win rate across 52 searches from **31/52 (60%)** to **6/52 (12%)**.
+* **Upgrade and properly format the worker before searching over multi-agent scaffolds:** in our 2x2 crossover on `DROP-hard`, the worker contrast was **2.5x** the designer contrast (**+8.2 vs +3.3 F1**, subject to Amendment 2 family and split-selection caveats), and a single Format-CoT call on Sonnet 5.5 (76.6% pooled) beat every multi-call workflow searched for GPT-6 Luna (best 72.7%).
+* **Match designer capability to worker capability when search is warranted, regardless of model family:** weak designers bottleneck strong workers (Haiku-for-Sonnet trailed Sonnet-for-Sonnet by **-5.7 F1**), frontier designers add little over capable lightweight designers on weak text workers (+1.0 F1 on Luna DROP-hard at ~60x designer cost), and self-design confers no special advantage over cross-family pairing.
+* **Screen for benchmark saturation (<85% best fixed baseline) and audit answer formatting before running search:** ceiling compression on classic MMLU, MGSM, GPQA, stock DROP (94% to 95% Format-CoT), and stock 5x5 ARC (92% to 98% 1-call) masks real interaction effects while turning output-parser or format mismatches into +12 to +25 point mirages.
+* **Never force reasoning models to emit chain-of-thought inside capped JSON strings, and forbid `answer`-first field schemas:** separating native `<think>...</think>` channels eliminates 22% to 45% call truncation and lets 1 call match 7-call Debate on MGSM (90.5% vs 90.6%), while enforcing reasoning-before-answer JSON schemas prevents **59 of 60** catastrophic math collapses.
+* **Target unsaturated tasks with executable ground-truth feedback, and always run empty-worker attribution (`worker_free_check` / `--worker_disabled`):** genuine algorithmic discoveries, such as consensus program synthesis (+9.4 to +15.1 on Phi-4 ARC), leave-one-out demonstration cross-validation (+8.5 on ARC-hard v2), and dihedral test-time augmentation (+9.9 on ARC-hard v2), arise when candidate code can be verified on examples, and zero-worker audits cleanly separate worker orchestration (0/142 on ARC-hard v2) from designer-written solvers (7/60 on Phi-4 ARC).
 """
 
     # HTML version for standalone Distill blogpost
-    return f"""<!-- [YOUR WORDS] Optional opening personal hook: why revisit ADAS a year later, and what surprised you most. -->
-<section id="executive-summary-and-scope">
+    return f"""<section id="executive-summary-and-scope">
   <h2>Executive Summary and Scope</h2>
   <p class="section-lead">
     Automated Design of Agentic Systems (ADAS) introduced Meta Agent Search {c("hu2024adas")}, where a meta-agent iteratively programs new multi-agent workflows in Python to orchestrate a fixed worker model across reasoning, math, reading comprehension, and visual abstraction tasks. One year after its original evaluation on non-reasoning <code>gpt-3.5-turbo-0125</code>, modern open-weight and hosted models deliberate internally, follow structured schemas differently, and saturate many classic benchmarks on a single call.
@@ -1547,34 +1909,34 @@ Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram s
 
   <div class="kpi-strip">
     <div class="kpi-card">
-      <span class="kpi-label">Designs Generated &amp; Drawn</span>
-      <strong class="kpi-val">973 <small>+ 164 orig</small></strong>
-      <span class="kpi-sub">643 open-weight · 330 Copilot · 1,090 distinct diagrams</span>
+      <span class="kpi-label">Designs Archived &amp; Drawn</span>
+      <strong class="kpi-val">1,243 <small>+ 164 orig</small></strong>
+      <span class="kpi-sub">1,133 designer + 110 random · 1,356 diagrams</span>
     </div>
     <div class="kpi-card">
       <span class="kpi-label">Beat Strongest Control</span>
-      <strong class="kpi-val accent">2 / 36</strong>
-      <span class="kpi-sub">Both on ARC with non-reasoning Phi-4 (+15.1 &amp; +9.4 pts)</span>
+      <strong class="kpi-val accent">6 / 52</strong>
+      <span class="kpi-sub">Phi-4 ARC (2), DROP-hard Sonnet (2), ARC-hard v2 (2)</span>
     </div>
     <div class="kpi-card">
       <span class="kpi-label">Beat Self-Consistency Instead</span>
-      <strong class="kpi-val">20 / 36</strong>
+      <strong class="kpi-val">31 / 52</strong>
       <span class="kpi-sub">Weak baselines create a mirage of widespread search gains</span>
     </div>
     <div class="kpi-card">
-      <span class="kpi-label">Native Reasoning MGSM CoT</span>
-      <strong class="kpi-val good">+10.3 pts</strong>
-      <span class="kpi-sub">80.2% → 90.5% in 1 call, matching 7-call LLM Debate</span>
+      <span class="kpi-label">Worker vs Designer Effect</span>
+      <strong class="kpi-val good">+8.2 vs +3.3</strong>
+      <span class="kpi-sub">DROP-hard 2×2 F1 (see family &amp; split caveats)</span>
     </div>
   </div>
 
   <ul>
-    <li>Across our full replication and extension campaign, we generated and archived <strong>973 new agent designs</strong> (plus <strong>164</strong> original GPT-3.5 archive entries, totaling <strong>1,090 distinct static dataflow diagrams</strong>) spanning <strong>22 open-weight vLLM searches</strong> (~390+ H100 GPU-hours across 8 meta-agents from 14.8B to 120.7B total / 3.4B to 26.9B active parameters) and <strong>16 hosted GitHub Copilot SDK cells</strong> (12,548 AI credits, ~$125.48, across Claude Haiku 5.5, GPT-6 Luna, GPT-5.6 Luna, GPT-6.1 Sol, and Claude Sonnet 5.5).</li>
-    <li>Evaluated against Self-Consistency {c("wang2023selfconsistency")}, the classic reference baseline, <strong>20 of 36</strong> completed designer searches with held-out test evaluations clear statistical significance (95% paired bootstrap confidence intervals above zero).</li>
-    <li>Evaluated against the <strong>strongest single-call or seed baseline</strong> in each setting (LLM Debate {c("du2023improving")}, Quality-Diversity {c("pugh2016quality")}, or single-call Format-CoT), <strong>only 2 of 36 searches win significantly</strong>, both on ARC-AGI {c("chollet2019measure")} with non-reasoning <strong>Phi-4</strong> (+15.1 and +9.4 points over pooled Quality-Diversity).</li>
+    <li>Across our complete replication, reviewer-control, and designer-by-worker crossover campaigns, we generated and archived <strong>1,243 new agent designs</strong> (<strong>1,133</strong> designer-generated plus <strong>110</strong> random-recombination controls: <code>643</code> open-weight vLLM, <code>330</code> stock hosted Copilot [80 random], and <code>270</code> unsaturated crossover [30 random], plus <code>164</code> original GPT-3.5 archive entries = <strong>1,356 distinct static dataflow diagrams</strong>) across <strong>52 designer searches and 4 random-recombination controls</strong> (~390+ H100 GPU-hours on 8 open models from 14.8B to 120.7B parameters, and <strong>106,961 AI credits</strong>, ~$1,069.61, across hosted Claude and OpenAI models).</li>
+    <li>Evaluated against Self-Consistency {c("wang2023selfconsistency")}, the classic ADAS reference baseline, <strong>31 of 52 (60%)</strong> completed designer searches clear statistical significance (95% paired bootstrap confidence intervals above zero).</li>
+    <li>Evaluated against the <strong>strongest single-call or seed baseline</strong> in each setting (LLM Debate {c("du2023improving")}, Quality-Diversity {c("pugh2016quality")}, Self-Refine {c("madaan2023selfrefine")}, or pooled single-call Format-CoT), <strong>only 6 of 52 (12%) searches win significantly</strong>: two on open ARC {c("chollet2019measure")} with non-reasoning Phi-4 (+15.1 and +9.4), two on audited unsaturated <code>DROP-hard</code> (both Sonnet-for-Sonnet runs at +5.5 and +6.2 vs pooled Format-CoT; 0 of 6 Luna <code>DROP-hard</code> runs clear pooled Format-CoT), and two on relabeled <code>ARC-hard v2</code> (+9.9 and +8.5 over Self-Refine, with a dihedral-orientation caveat on the +9.9 run).</li>
+    <li>On a pre-registered <strong>2×2 designer-by-worker crossover</strong> (<code>DROP-hard</code>), <strong>the worker effect (+8.2 F1 [+5.6, +11.0]) outweighs the designer effect (+3.3 F1 [+1.7, +5.0]) by 2.5×</strong>, with a <strong>+4.7 F1 [+1.7, +7.7] interaction</strong> showing that a stronger designer pays off mainly when paired with an equally strong worker; even the best multi-call scaffold on lightweight GPT-6 Luna (72.7%) loses to a single Format-CoT call on Claude Sonnet 5.5 (76.6% pooled). Caveat: under Amendment 2, replacing Haiku with sibling OpenAI <code>GPT-6 Luna</code> on a split filtered by <code>GPT-5.6 Luna</code> confounds worker tier with model family and split-selection bias, and question-only CIs omit <code>n = 2</code> run-to-run search variance.</li>
     <li>On open-weight reasoning models, enabling <strong>native internal reasoning</strong> (<code>&lt;/think&gt;</code> separated from JSON output) lifts single-call Chain-of-Thought {c("wei2022chain")} on MGSM {c("shi2023language")} by <strong>+10.3 points</strong> (80.2% to 90.5%), matching the 7-call LLM Debate ceiling (90.6%) that 238 searched designs could not surpass, and beats every 4k-JSON multi-agent scaffold on ARC by <strong>+10 to +26 points</strong> at under half the tokens.</li>
-    <li>On hosted models on DROP {c("dua2019drop")}, 30-generation ADAS searches beat Self-Consistency by <strong>+12.8 to +25.4 F1</strong>, yet a one-line prompt instruction matching the benchmark's span/digit F1 scorer (<strong>Format-CoT</strong>, 1 call) matches every Claude Haiku 5.5 winner (94.8% vs 95.1% and 93.4%) at <strong>1/7th to 1/13th the cost</strong> and outperforms <strong>6 of 8</strong> searches on GPT-6 Luna.</li>
-    <li>Static code inspection uncovered a catastrophic silent failure mode: when a designer lists <code>answer</code> ahead of <code>thinking</code> in an agent's JSON output schema, worker accuracy on MGSM collapses below 50% in <strong>59 of 60</strong> designs (median <strong>28.5%</strong> vs <strong>81.2%</strong> when reasoning precedes the answer).</li>
+    <li>On stock hosted DROP {c("dua2019drop")}, <strong>14 of 14</strong> designer searches clear Self-Consistency (+2.8 to +25.4 F1), yet a one-line prompt instruction matching the F1 scorer (<strong>Format-CoT</strong>, 1 call) ties or beats <strong>every single search</strong> at <strong>1/7th to 1/13th the cost</strong>; meanwhile, static AST inspection of MGSM uncovered a silent schema-order bug where listing <code>answer</code> before <code>thinking</code> collapses accuracy below 50% in <strong>59 of 60</strong> designs (median <strong>28.5%</strong> vs <strong>81.2%</strong>).</li>
   </ul>
 
   {fig_embed(0)}
@@ -1584,7 +1946,7 @@ Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram s
       <thead>
         <tr>
           <th>Campaign Arm</th>
-          <th>Benchmark</th>
+          <th>Benchmark / Split</th>
           <th>Worker Model</th>
           <th>Searches (Designs)</th>
           <th>Best Selected Test</th>
@@ -1621,8 +1983,8 @@ Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram s
           <td>3 (90)</td>
           <td>46.1% F1 (Qwen3.5-27B)</td>
           <td>+2.7 [-0.2, +5.6]</td>
-          <td class="good-txt">+5.0 [+1.5, +8.5] vs Format-CoT</td>
-          <td>1 small real gain (+2.7 vs SC)</td>
+          <td>+2.7 [-0.2, +5.6] vs SC (Format-CoT +5.0)</td>
+          <td>Null vs SC (0/3 win)</td>
         </tr>
         <tr>
           <td>Open-weight (vLLM)</td>
@@ -1630,13 +1992,13 @@ Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram s
           <td>Phi-4 (14.7B)</td>
           <td>3 (75)</td>
           <td>36.0% (Qwen3.5-35B)</td>
-          <td class="good-txt">+16.8 [+10.9, +22.9]</td>
+          <td class="good-txt">+16.8 [+11.3, +22.7]</td>
           <td class="good-txt">+15.1 [+9.4, +21.1] vs QD</td>
           <td class="good-txt"><strong>Clear reproduction (2/3 win)</strong></td>
         </tr>
         <tr>
           <td>Hosted (Copilot SDK)</td>
-          <td>DROP {c("dua2019drop")}</td>
+          <td>DROP (stock) {c("dua2019drop")}</td>
           <td>Claude Haiku 5.5</td>
           <td>4 + 1 ctrl (140)</td>
           <td>95.1% F1 (Haiku rep a)</td>
@@ -1646,7 +2008,7 @@ Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram s
         </tr>
         <tr>
           <td>Hosted (Copilot SDK)</td>
-          <td>DROP {c("dua2019drop")}</td>
+          <td>DROP (stock) {c("dua2019drop")}</td>
           <td>GPT-6 Luna</td>
           <td>10 + 1 ctrl (190)</td>
           <td>93.9% F1 (Haiku batch b)</td>
@@ -1654,12 +2016,41 @@ Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram s
           <td>-0.2 [-2.4, +2.1] vs Format-CoT</td>
           <td class="bad-txt">0/10 beat Format-CoT</td>
         </tr>
+        <tr>
+          <td>Crossover (Copilot)</td>
+          <td>DROP-hard v1 (unsat.)</td>
+          <td>GPT-6 Luna</td>
+          <td>6 + 1 ctrl (105)</td>
+          <td>72.7% F1 (Sonnet rep a)</td>
+          <td class="good-txt">+10.9 [+7.4, +14.4]</td>
+          <td>+3.3 [-0.6, +7.2] vs pooled Format-CoT</td>
+          <td>0/6 beat pooled Format-CoT</td>
+        </tr>
+        <tr>
+          <td>Crossover (Copilot)</td>
+          <td>DROP-hard v1 (unsat.)</td>
+          <td>Claude Sonnet 5.5</td>
+          <td>4 (60)</td>
+          <td>82.8% F1 (Sonnet rep b)</td>
+          <td class="good-txt">+15.8 [+12.0, +19.7]</td>
+          <td class="good-txt">+6.2 [+3.1, +9.3] vs pooled Format-CoT</td>
+          <td class="good-txt"><strong>2/2 Sonnet-self win (5–10× cost*)</strong></td>
+        </tr>
+        <tr>
+          <td>Crossover (Copilot)</td>
+          <td>ARC-hard v2 (unsat.)</td>
+          <td>GPT-6 Luna</td>
+          <td>6 + 1 ctrl (105)</td>
+          <td>92.3% (Luna self rep a)</td>
+          <td class="good-txt">+13.4 [+5.6, +21.8]</td>
+          <td class="good-txt">+9.9 [+4.2, +16.2] vs Self-Refine</td>
+          <td class="good-txt"><strong>2/6 beat best seed; 6/6 beat 1-call</strong></td>
+        </tr>
       </tbody>
     </table>
   </div>
 </section>
 
-<!-- [YOUR WORDS] Add your perspective on how the worker capability landscape shifted between GPT-3.5 (2023) and 2025-2026 models. -->
 <section id="worker-and-domain-headroom">
   <h2>Worker and Domain Headroom</h2>
   <p class="section-lead">
@@ -1671,12 +2062,11 @@ Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram s
     <li>Hand-designed seed scaffolds yield task-conditional, non-monotonic gains on open models: on MGSM, 5 of 6 non-CoT seeds clear CoT + 5 points for both Mistral-7B (10.9% CoT to 28.1% best seed) and Qwen3-30B-A3B (74.2% to 88.3%), whereas on DROP, where original ADAS reported its largest GPT-3.5 gain (+13.6 F1), almost no seed clears CoT + 5 for modern open models and Step-Back costs Mistral-7B 19.5 F1 points.</li>
     <li>On lightweight hosted models (Claude Haiku 5.5, GPT-6 Luna, GPT-5.6 Luna), hand-designed scaffolds add nothing at all: across <strong>72 seed-agent evaluations</strong> (3 workers × 4 domains × 6 seeds), <strong>0 of 72</strong> beat single-call CoT by 5 points, with a mean delta of <strong>-0.1 points</strong> (median +0.1, range -7.9 to +4.9).</li>
     <li>Prompting hosted models to reason step-by-step is equally redundant: bare prompting minus CoT averages <strong>-0.1 points</strong> (-2.1 to +1.9) across MGSM (91% to 94%), MMLU (94% to 96%), DROP (63% to 76% F1), and GPQA Diamond (84% to 89%), because these models allocate internal reasoning tokens regardless of prompt phrasing.</li>
-    <li>Hosted models also saturate ADAS's 20 validation tasks on ARC (Claude Haiku 5.5: 98% CoT, 100% Self-Refine; GPT-6 Luna: 90% CoT, 99% CoT-SC; GPT-5.6 Luna: 89% CoT, 100% Self-Refine), leaving zero ARC search headroom on hosted endpoints.</li>
-    <li>In a controlled first-shot screen of 9 candidate designers (6 proposals each on MGSM at temperature 0.8), every modern reasoning model produced valid executable agent systems (4/6 to 6/6 usable; older non-reasoning Mixtral-8x7B managed 3/6), spontaneously adapted to multilingual inputs (8 of 47 designs translated non-English MGSM questions into English despite no seed doing so), and actively read worker capability metadata (18 of 47 rationales cited the worker's 14.2% baseline).</li>
+    <li>Our pre-registered hosted <strong>ARC validation screen</strong> (<code>9</code> cells, <code>7,200</code> model calls, <code>811.7</code> credits) stopped mechanically before touching the 60 test tasks because every hosted worker breached both saturation ceilings on ADAS's 5×5 public ARC tasks: 5-pass stock code-CoT hit <strong>94.0%</strong> (Haiku 5.5), <strong>94.0%</strong> (GPT-6 Luna), and <strong>89.0%</strong> (GPT-5.6 Luna) against the <code>10%–85%</code> eligibility band, 1-call Format-Explicit Code CoT hit <strong>97%</strong>, <strong>98%</strong>, and <strong>92%</strong> (above the <code>90%</code> ceiling, adding +8.0 [+1.0, +17.0] on Luna over stock code-CoT), and multi-call seeds reached <strong>98% to 100%</strong>. Direct-grid CoT trailed code-writing CoT by 4 to 8 points on every hosted worker.</li>
+    <li>In a controlled first-shot screen of 9 candidate open designers (6 proposals each on MGSM at temperature 0.8), every modern reasoning model produced valid executable agent systems (4/6 to 6/6 usable; older non-reasoning Mixtral-8x7B managed 3/6), spontaneously adapted to multilingual inputs (8 of 47 designs translated non-English MGSM questions into English despite no seed doing so), and actively read worker capability metadata (18 of 47 rationales cited the worker's 14.2% baseline).</li>
   </ul>
 </section>
 
-<!-- [YOUR WORDS] Add your commentary on the 4 open-weight search panels and what running 643 open-model generations taught you. -->
 <section id="open-weight-search-panels">
   <h2>Open Weight Search Panels</h2>
   <p class="section-lead">
@@ -1727,7 +2117,6 @@ Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram s
   {fig_embed(2)}
 </section>
 
-<!-- [YOUR WORDS] Reflect here on why internal reasoning tokens substitute for multi-call Python orchestration. -->
 <section id="internal-reasoning-versus-external-scaffolding">
   <h2>Internal Reasoning versus External Scaffolding</h2>
   <p class="section-lead">
@@ -1751,22 +2140,20 @@ Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram s
   {fig_embed(3)}
 </section>
 
-<!-- [YOUR WORDS] Add your reflections on running ADAS locally via GitHub Copilot SDK and uncovering the DROP answer-format effect. -->
 <section id="hosted-models-and-the-answer-format-mirage">
   <h2>Hosted Models and the Answer Format Mirage</h2>
   <p class="section-lead">
-    To evaluate ADAS on commercial lightweight and frontier models without local GPUs, we built an OpenAI-compatible gateway over the GitHub Copilot SDK (verified in Phase 0 to add at most ~45 input tokens of overhead per call, zero hidden sub-agent calls, and exact per-token credit billing). Because DROP {c("dua2019drop")} was the only benchmark with sub-85% CoT scores (62.6% to 74.7% F1), we ran a multi-phase campaign with Claude Haiku 5.5 and replicated it across 8 searches on GPT-6 Luna.
+    To evaluate ADAS on commercial lightweight and frontier models without local GPUs, we built an OpenAI-compatible gateway over the GitHub Copilot SDK (verified in Phase 0 to add at most ~45 input tokens of overhead per call, zero hidden sub-agent calls, and exact per-token credit billing). Because stock DROP {c("dua2019drop")} was the only benchmark with sub-85% CoT scores (62.6% to 74.7% F1), we ran a multi-phase campaign with Claude Haiku 5.5 (8,724 credits) and replicated it across 20 cells with GPT-6 Luna (3,842 credits, ~242,500 calls).
   </p>
   <ul>
     <li>At face value, ADAS reproduced dramatically on hosted DROP: Claude Haiku 5.5 designing for itself (30 generations, 128 validation / 300 test questions) discovered <em>Token-F1 Minimum Bayes Risk Selection</em> (<strong>95.1% test F1</strong>, <strong>+14.7 [+11.4, +18.3]</strong> over Self-Consistency) in replicate a and <em>Evidence-Weighted Contrastive Selection</em> (<strong>93.4% test F1</strong>, <strong>+12.8 [+9.5, +16.3]</strong> over Self-Consistency) in replicate b.</li>
     <li>A 40-generation <strong>random recombination control</strong> (splicing archive members without a designer LLM) never exceeded the best seed on validation in either campaign (78.3% vs 78.5% on Haiku, test <strong>-1.8 [-4.7, +1.2]</strong> vs SC; 65.6% vs 65.9% on GPT-6 Luna, test <strong>-0.3 [-2.2, +1.6]</strong> vs SC), proving that the LLM designer rather than archive selection noise generated the +13 to +25 F1 jump.</li>
-    <li>Reading the discovered code and prompts exposed the true mechanism: <strong>the entire gain on hosted DROP is answer formatting</strong>. Replicate a reimplemented DROP's F1 string normalizer (stripping articles, converting number words to digits) to select minimum-risk spans, while replicate b instructed every worker to output bare digits and verbatim minimal spans (cues present in 29/30 and 30/30 generated designs, vs 0/40 random recombinations).</li>
-    <li>Adding a single sentence of minimal-span formatting instructions to stock single-call CoT (<strong>Format-CoT</strong>) lifts Claude Haiku 5.5 from 82.8% to <strong>94.8% test F1</strong> (<strong>+12.1 [+8.8, +15.4]</strong>), statistically tied with both 30-generation searched scaffolds (<strong>+0.3 [-1.0, +1.7]</strong> and <strong>-1.4 [-3.2, +0.3]</strong>) at <strong>1/7th to 1/13th the per-question cost</strong> (0.022 vs 0.151 and 0.283 credits/question).</li>
-    <li><strong>Full 8-search replication on GPT-6 Luna confirmed the mirage:</strong> across sequential (1 proposal/round, 15 gens) and parallel batch-3 (3 proposals/round, 5 rounds = 15 gens) searches with both GPT-6 Luna self-design and Claude Haiku 5.5 designing for Luna, <strong>8 of 8 searches cleared +5 F1 over Self-Consistency</strong> (+5.9 to +25.4 F1), yet <strong>0 of 8 beat 1-call Format-CoT</strong> (94.0% F1) and <strong>6 of 8 scored significantly below Format-CoT</strong> (-3.9 to -19.3 F1).</li>
-    <li>Designer identity strongly governed whether format normalization was discovered on GPT-6 Luna: Claude Haiku 5.5 embedded explicit format cues in <strong>41 of 60</strong> designs across its 4 runs (reaching 90.1% to 93.9% test F1 in 3 of 4 runs), whereas GPT-6 Luna self-design included format cues in only <strong>14 of 60</strong> designs (peaking at 80.7% test F1, 13 to 19 points below Format-CoT). Proposing 3 designs per round (<code>batch3</code>) matched sequential search accuracy in ~40% of wall-clock hours with zero within-round near-duplicates.</li>
-    <li><strong>Accuracy-vs-cost Pareto frontier (Q2):</strong> on DROP, a lightweight hosted model with 1-call Format-CoT (Haiku 5.5: <strong>94.8% F1 at 0.022 credits/q</strong>) dominates every multi-call searched workflow. Scaling to frontier plain models yields diminishing returns: <strong>GPT-6.1 Sol Format-CoT</strong> reaches <strong>96.5% F1</strong> (<strong>+1.6 [+0.2, +3.3]</strong>) at <strong>8.4× the cost</strong> (0.184 credits/q), while <strong>Claude Sonnet 5.5 Format-CoT</strong> scores <strong>94.1% F1</strong> (-0.7) at <strong>23× the cost</strong> (0.508 credits/q).</li>
-    <li><strong>Worker reasoning effort is orthogonal and inert once format is right (Q4):</strong> dialing Haiku 5.5 reasoning effort from low (54 reasoning tokens) to high (182 reasoning tokens, 3.4×) shifts stock CoT (+0.5), Format-CoT (+0.3), and replicate a's 6-call design (+0.2) by at most half a point; running fresh 20-generation searches at low and high worker effort lands at 90.8% (-3.6 vs Format-CoT) and 94.8% (0.0 vs Format-CoT), and on GPT-6 Luna at 76.3% (-18.4) and 72.5% (-22.5).</li>
-    <li><strong>Cross-worker transfer is benchmark-baseline dependent (Q5):</strong> transferring Haiku's selected MBR design to GPT-6 Luna and GPT-5.6 Luna retains a <strong>+14.1</strong> and <strong>+12.2 F1</strong> lead over Self-Consistency (which standard ADAS methodology counts as successful transfer), but drops <strong>-9.6 [-14.1, -5.3]</strong> and <strong>-6.8 [-10.8, -3.1]</strong> <em>below</em> 1-call Format-CoT on those target workers (and transferring Luna's selected design to Haiku and GPT-5.6 Luna trails Format-CoT by <strong>-3.0</strong> and <strong>-14.8 F1</strong>), because programmatic post-processing overfits the source worker's phrasing while natural-language format instructions generalize across models.</li>
+    <li>Reading the discovered code and prompts exposed the true mechanism: <strong>the entire gain on stock hosted DROP is answer formatting</strong>. Replicate a reimplemented DROP's F1 string normalizer (stripping articles, converting number words to digits) to select minimum-risk spans, while replicate b instructed every worker to output bare digits and verbatim minimal spans (cues present in 29/30 and 30/30 generated designs, vs 0/40 random recombinations).</li>
+    <li>Adding a single sentence of minimal-span formatting instructions to stock single-call CoT (<strong>Format-CoT</strong>) lifts Claude Haiku 5.5 from 82.8% to <strong>94.8% test F1</strong> (<strong>+12.1 [+8.8, +15.4]</strong>) and GPT-6 Luna from 70.2% to <strong>94.0% test F1</strong> (<strong>+23.8 points</strong>), matching Haiku's 30-generation searched scaffolds (<strong>+0.3 [-1.0, +1.7]</strong> and <strong>-1.4 [-3.2, +0.3]</strong>) at <strong>1/7th to 1/13th the per-question cost</strong> (0.022 vs 0.151 and 0.283 credits/question).</li>
+    <li><strong>Full 8-search replication on GPT-6 Luna confirmed both the headline and the explanation:</strong> across sequential (1 proposal/round, 15 gens) and parallel <code>batch3</code> (3 proposals/round from one archive snapshot, 5 rounds = 15 gens) searches with both GPT-6 Luna self-design and Claude Haiku 5.5 designing for Luna, <strong>8 of 8 searches cleared +5 F1 over Self-Consistency</strong> (+5.9 to +25.4 F1), yet <strong>0 of 8 beat 1-call Format-CoT</strong> (94.0% F1) and <strong>6 of 8 scored significantly below Format-CoT</strong> (-3.9 to -19.3 F1). Proposing 3 designs per round matched sequential accuracy with zero within-round near-duplicates.</li>
+    <li><strong>Exact / partial / zero error decomposition explains the 11.3-point designer gap on Luna (89.8% Haiku vs 78.5% Luna):</strong> plain CoT on Luna loses 15.8 points to partial credit (e.g., <code>"5 yards"</code> vs <code>"5"</code>) and 14.0 points to zero-F1 failures (42 of 300 questions). Luna's own designs asked for a <em>"concise"</em> answer matching the answer <em>type</em>, recovering 35% to 70% of partial-credit loss while leaving zero-scored failures untouched (<strong>43 to 46 zeros</strong>, of which 1-call Format-CoT answers <strong>34 to 38</strong> exact!). Haiku's winning designs ended with a Format Normalizer (authored with <code>temperature=0.0</code>, though the Copilot SDK ignores <code>temperature</code> and serves provider defaults across all hosted calls and seeds) stripping units, currency symbols, and commas, cutting zero-F1 questions down to <strong>12 to 14</strong>.</li>
+    <li><strong>Accuracy-vs-cost Pareto frontier (Q2):</strong> on stock DROP, a lightweight hosted model with 1-call Format-CoT (Haiku 5.5: <strong>94.8% F1 at 0.022 credits/q</strong>) dominates every multi-call searched workflow. Scaling to <strong>GPT-6.1 Sol Format-CoT</strong> reaches <strong>96.5% F1</strong> (<strong>+1.6 [+0.2, +3.3]</strong>) at <strong>8.4× the cost</strong> (0.184 credits/q), while <strong>Claude Sonnet 5.5 Format-CoT</strong> scores <strong>94.1% F1</strong> (-0.7) at <strong>23× the cost</strong> (0.508 credits/q; note that Copilot billed a hidden <code>claude-sonnet-5</code> pre-call on Sonnet worker requests, inflating Sonnet's apparent per-call cost by ~63% to 81%).</li>
+    <li><strong>Worker reasoning effort (Q4) and cross-worker transfer (Q5):</strong> dialing effort from low to high shifts Format-CoT and searched designs by &le;0.7 F1 on both Haiku 5.5 and GPT-6 Luna (high effort adds +3.1 [+1.0, +5.3] to Luna's plain CoT only while the format is wrong), and transferring searched designs across workers retains +4.6 to +14.1 F1 leads over Self-Consistency while falling <strong>-3.0 to -14.8 F1</strong> below 1-call Format-CoT on target workers.</li>
   </ul>
 
   <div class="l-body-outset">
@@ -1776,107 +2163,187 @@ Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram s
   {fig_embed(4)}
 </section>
 
-<!-- [YOUR WORDS] Share your engineering lessons from debugging silent failures in automated code-generating agent loops. -->
+<section id="designer-and-worker-crossover-on-unsaturated-splits">
+  <h2>Designer and Worker Crossover on Unsaturated Splits</h2>
+  <p class="section-lead">
+    Because ceiling compression (~94% to 98% one-call accuracy) masked genuine architectural differences on stock hosted benchmarks, we pre-registered a <strong>designer-by-worker crossover campaign</strong> (<code>16</code> searches + <code>2</code> random controls, <code>270</code> generated designs, <code>93,424</code> total AI credits across ~346,000 model calls over 66 wall-clock hours) on two newly constructed, unsaturated splits where no fixed baseline approaches the ceiling.
+  </p>
+  <ul>
+    <li><strong><code>DROP-hard v1</code> (428 questions: 128 validation / 300 test):</strong> filtered from 7,772 unused DROP dev questions answered twice with Format-CoT by held-out GPT-5.6 Luna (1,124 candidates with mean F1 &lt; 1.0), audited for gold-label validity by held-out GPT-6.1 Sol (retaining 807 clean items after discarding incorrect and ambiguous keys), and sampled (<code>drophard-134db743-v1</code>). Validation Format-CoT sits at <strong>68.8%</strong> for GPT-6 Luna and <strong>74.5%</strong> for Claude Sonnet 5.5.</li>
+    <li><strong><code>ARC-hard v2</code> (101 tasks: 30 validation / 71 test × 2 passes = 142 test task runs):</strong> built from all single-test ARC-AGI-1 public evaluation tasks with grids up to 12×12, each transformed under a deterministic task-seeded color permutation (<code>1</code>–<code>9</code>) and one of the 8 dihedral rotations/reflections (<code>arcsplit-cceb9854-f8002623-v1</code>). Validation CoT sits at <strong>65.0%</strong>, 1-call Format-Explicit Code CoT at <strong>70.0%</strong>, and best multi-call seed Self-Refine at <strong>83.3%</strong> on GPT-6 Luna. (Under pre-registered Amendments 1–3, GPT-6 Luna replaced Claude Haiku 5.5 as the weaker worker after Copilot began content-filtering 100% of Haiku JSON worker replies, Claude Sonnet 5.5 ran as the stronger worker on DROP-hard only due to ~6.6 credits/call ARC costs, and seed test runs were shared per worker.)</li>
+  </ul>
+
+  <h3 id="drop-hard-v1-crossover">DROP hard v1 Crossover</h3>
+  <ul>
+    <li><strong>Worker capability outweighs designer capability by 2.5×, with a strong positive interaction (and key Amendment 2 caveats):</strong> in the 2×2 factorial (<code>Haiku 5.5</code> vs <code>Sonnet 5.5</code> designers × <code>GPT-6 Luna</code> vs <code>Sonnet 5.5</code> workers, replicates averaged), the <strong>worker main effect is +8.2 F1 [+5.6, +11.0]</strong>, the <strong>designer main effect is +3.3 F1 [+1.7, +5.0]</strong>, and the <strong>interaction is +4.7 F1 [+1.7, +7.7]</strong>. Three methodological caveats qualify these estimates: (a) under Amendment 2, replacing Haiku with OpenAI <code>GPT-6 Luna</code> on a split filtered by sibling <code>GPT-5.6 Luna</code> confounds worker tier with model family and split-selection bias; (b) only one frontier designer (<code>Sonnet</code>, same family as the Sonnet worker) was tested; and (c) bootstrap CIs resample the 300 test questions only, omitting <code>n = 2</code> run-to-run search variance.</li>
+    <li><strong>No designer beat pooled 1-call Format-CoT on GPT-6 Luna, and a frontier designer did not beat lightweight Haiku:</strong> designing for GPT-6 Luna, Claude Sonnet 5.5 (<strong>72.7%</strong> and <strong>71.0%</strong> test F1) and Claude Haiku 5.5 (<strong>71.2%</strong> and <strong>70.5%</strong>) tied (<strong>+1.0 [-1.4, +3.3]</strong>), even though Sonnet cost <strong>480 to 840 designer credits/search</strong> versus ~10 for Haiku. Against the pooled two-run Format-CoT baseline (<strong>69.5%</strong>: 68.0% Run 1, 70.9% Run 2), all four outside-designer runs are non-significant (+1.1 to +3.3; earlier single-run reporting against Run 1 alone put Sonnet rep a at +4.8 [+0.6, +9.0], which drops to <strong>+3.3 [-0.6, +7.2]</strong> when pooled). Both beat GPT-6 Luna self-design (<strong>61.8%</strong> and <strong>65.5%</strong>) by <strong>+7.3 to +8.3 F1</strong>, while Luna self-design trailed pooled Format-CoT (-7.7 and -4.0) and matched random recombination (<strong>61.6%</strong>). Even the best multi-call workflow on Luna (72.7% at 0.063 credits/q) scored below a single plain Format-CoT call on Sonnet (<strong>76.6%</strong> pooled: 76.2% / 77.0% at 0.544 credits/q).</li>
+    <li><strong>A strong worker requires a matched strong designer to beat 1-call Format-CoT:</strong> Claude Sonnet 5.5 designing for itself achieved <strong>82.1% and 82.8% test F1</strong>, beating pooled Sonnet Format-CoT (<strong>76.6%</strong>) in both replicates (<strong>+5.5 [+2.2, +8.6]</strong> and <strong>+6.2 [+3.1, +9.3]</strong>), the <strong>first clear Copilot win over Format-CoT</strong> in the entire project, at <strong>5× to 10×</strong> Format-CoT's reported credit cost (2.73 and 5.26 credits/question; note that uneven <code>claude-sonnet-5</code> pre-call double-billing inflated affected Sonnet calls by +63% to +81%). By contrast, lightweight Haiku 5.5 designing for Sonnet (<strong>75.8%</strong> and <strong>77.7%</strong>) stalled at pooled Format-CoT (<strong>-0.8</strong> and <strong>+1.1</strong>) and fell <strong>-5.7 F1 [-7.9, -3.5]</strong> behind Sonnet self-design.</li>
+    <li><strong>Empty-worker verification:</strong> across the five DROP-hard cells audited with <code>worker_free_check</code> (35 seed runs and 75 generated designs), <strong>0 of 75</strong> designs scored anything without the worker; the remaining six DROP-hard cells (including both <code>Sonnet → Sonnet</code> runs) were blocked by a file-level content-exclusion policy and remain queued for audit.</li>
+  </ul>
+
+  <h3 id="arc-hard-v2-crossover">ARC hard v2 Crossover</h3>
+  <ul>
+    <li><strong>Every search beat the 1-call control by +11.3 to +20.4 points, and a stronger Claude designer helped the weaker worker:</strong> on GPT-6 Luna, all six searches beat 1-call Format-Explicit Code CoT (<strong>71.8%</strong>) with 95% CIs far above zero, though multi-call seeds already capture much of that gap (Self-Refine <strong>82.4%</strong>, random recombination <strong>81.7%</strong>). Averaged across replicates, <strong>Claude Sonnet 5.5</strong> (<strong>90.8%</strong> and <strong>86.6%</strong>, mean <strong>88.7%</strong>) outperformed <strong>Claude Haiku 5.5</strong> (<strong>83.8%</strong> and <strong>84.5%</strong>, mean <strong>84.2%</strong>) by <strong>+4.6 points [+0.7, +8.8]</strong>, with Haiku staying within noise of Self-Refine (+1.4 and +2.1).</li>
+    <li><strong>Cross-family rank inversion and genuine test-time algorithms:</strong> <strong>GPT-6 Luna designing for itself</strong> tied Sonnet on average (<strong>87.7%</strong> mean; Sonnet minus Luna <strong>+1.1 [-2.1, +4.2]</strong>) and discovered the highest-scoring workflow of the entire crossover in replicate a: <strong><em>Dihedral-Frame Equivariant Synthesis</em> (92.3% test, +9.9 [+4.2, +16.2] over best seed Self-Refine, +20.4 [+12.0, +28.9] over 1-call control)</strong>. At the same time, replicate variance remained wide: Luna's replicate b selected a design at <strong>83.1%</strong> (+0.7 vs Self-Refine), missing a <strong>90.1%</strong> design in its own top-5 archive due to 30-task validation noise (1 task = 3.3 points).</li>
+    <li><strong>Convergent discovery of leave-one-out validation, plus an orientation-relabeling caveat:</strong> four of the six ARC-hard searches (<code>Sonnet a</code> in 13/15 generations, <code>Haiku a</code>, and both <code>Luna</code> runs) <strong>independently invented leave-one-out cross-validation</strong> over demonstration pairs, synthesizing Python <code>transform</code> code while withholding one training pair and scoring candidates on the held-out pair (<em>Leave-One-Out Validated Cross-Pollination Consensus</em>, <strong>90.8%</strong>). Meanwhile, Luna's <em>Dihedral-Frame Equivariant Synthesis</em> queries the worker across all 8 rotated/reflected frames and maps programs back; because one of those 8 frames inverts ARC-hard v2's geometric relabeling (while colors stay permuted), part of its 92.3% score may combine orientation recall with equivariant ensembling.</li>
+    <li><strong>Zero worker-free shortcuts (<code>cpx_aattrib_archard_gpt-6-luna</code>):</strong> re-running all six selected ARC-hard designs on all 142 test task runs with <code>--worker_disabled</code> produced <strong>0 crashes and 0 / 142 correct grids (0.0%)</strong> for every selection (versus 3.2 to 9.1 worker calls/run in normal evaluation), confirming 100% of the accuracy comes from worker-synthesized programs.</li>
+  </ul>
+
+  <div class="l-body-outset">
+    {svg_embed("arch_xover_drop_sonnet.svg", "Static dataflow diagram of Claude Sonnet 5.5 Dual-Independent-Pipeline with Exemplar-Guided Reconciliation on DROP-hard", "Figure 6a. Claude Sonnet 5.5 self-design winner on unsaturated DROP-hard (Dual-Independent-Pipeline with Exemplar-Guided Reconciliation, gen 9, 82.8% test F1): first hosted design to beat pooled 1-call Format-CoT (+6.2 F1), at 5.26 credits/question (includes platform double-billing).")}
+    {svg_embed("arch_xover_arc_dihedral.svg", "Static dataflow diagram of GPT-6 Luna Dihedral-Frame Equivariant Synthesis on ARC-hard v2", "Figure 6b. GPT-6 Luna self-design winner on unsaturated ARC-hard v2 (Dihedral-Frame Equivariant Synthesis, gen 9, 92.3% test, +9.9 over best seed): synthesizes transform programs across all 8 dihedral symmetries, scores on demonstrations, and repairs once (0/142 with worker disabled).")}
+  </div>
+
+  {fig_embed(5)}
+</section>
+
 <section id="what-breaks-in-automated-agent-search">
   <h2>What Breaks in Automated Agent Search</h2>
   <p class="section-lead">
-    Tracking failure modes across 38 search cells (Q6) showed that modern LLMs rarely fail to emit syntactically valid JSON or Python; instead, searches are degraded by <strong>silent semantic bugs</strong>, <strong>schema-order traps</strong>, <strong>archive context bloat</strong>, and <strong>evaluation-parser mismatches</strong>.
+    Tracking failure modes across all <strong>56 search cells</strong> (Q6) showed that modern LLMs rarely fail to emit syntactically valid JSON or Python; instead, searches are degraded by <strong>silent semantic bugs</strong>, <strong>schema-order traps</strong>, <strong>archive context bloat</strong>, <strong>evaluation-parser mismatches</strong>, and <strong>live provider harness shifts</strong>.
   </p>
   <ul>
     <li><strong>Answer-before-reasoning field ordering destroys math performance:</strong> in ADAS, <code>LLMAgentBase</code> renders requested <code>output_fields</code> into the worker's JSON prompt in the exact list order written by the designer. On MGSM, <strong>60 of 238</strong> generated designs declared no reasoning field ahead of <code>answer</code> (e.g., <code>['answer', 'thinking', 'confidence']</code> or <code>['answer', 'expression']</code>); <strong>59 of those 60 scored below 50% on validation (median 28.5%)</strong>, compared to just <strong>8 of 177</strong> reasoning-first designs (median <strong>81.2%</strong>).</li>
     <li>Field-order inversion is a <strong>persistent model-specific designer habit</strong>: Nemotron-3-Nano placed <code>answer</code> first in <strong>30/30</strong> MGSM designs and <strong>29/30</strong> MMLU designs; gpt-oss-20b did so in <strong>28/30</strong> MGSM designs; gpt-oss-120b in <strong>2/30</strong>; and all four Qwen designers in <strong>0/118</strong>. Because single-letter MMLU recall barely suffers when answering first (50% to 59% validation), the habit stayed hidden on MMLU and caused catastrophic collapse only when multi-step calculation was required on MGSM.</li>
     <li><strong>Silent fallback bugs outnumber crashes:</strong> on MMLU, <strong>22 of 30</strong> Nemotron-3-Nano designs and <strong>6 of 30</strong> gpt-oss-20b/Qwen3-30B designs ran with zero Python exceptions yet scored near random guessing (&lt;30%) because custom vote-parsing code fell back to default wrong letters; on DROP, <strong>18 of 30</strong> Qwen3.5-35B-A3B and <strong>11 of 30</strong> gpt-oss-120b designs similarly scored below 30 F1.</li>
     <li><strong>Uncontrolled archive growth overflows context windows:</strong> each archived ADAS generation appends 1.7k to 2.6k tokens to the meta-agent prompt (~60k+ tokens by generation 25 to 30), causing three 65,536-context open designers to fail every proposal after generations 23 to 25 on MMLU until upgraded to 131,072 context, and causing YaRN-extended Qwen3-14B to overflow on 42 of 90 attempts on MGSM (stopping at 28 generations). Similarly, Qwen3-30B-A3B truncated 42% of its MMLU designer proposals under a 4,096-token output cap before raising its designer cap to 12,288 tokens.</li>
-    <li><strong>Unpenalized search breeds runaway worker call counts and timeouts:</strong> without a token penalty, designers routinely construct 32-to-104-call ensembles; 13 MGSM test evaluations hit the 1-hour sandbox timeout until test caps were scaled dynamically to each design's validation runtime.</li>
+    <li><strong>Unpenalized search breeds runaway worker call counts and timeouts:</strong> without a token penalty, designers routinely construct 32-to-104-call ensembles; 13 MGSM test evaluations hit the 1-hour sandbox timeout until test caps were scaled dynamically, and two ARC-hard designs spun CPU until halted by the 4-hour evaluation cap.</li>
     <li><strong>Parser strictness masquerades as capability gaps in both stacks:</strong> on MMLU, 27% of Mistral-7B's CoT replies (<code>D. Mass and acceleration</code>) had no extractable letter under stock ADAS's strict regex (<code>64.5%</code> accuracy when parsed vs <code>47.2%</code> scored). On Copilot, Claude Haiku 5.5 frequently replied in Python dict syntax (<code>{{'answer': ...}}</code>) with unescaped apostrophes (<code>'officials' personalities'</code>), silently zeroing 2% to 9% of answers and depressing MMLU CoT from <strong>95.6% to 87.8%</strong> and GPQA from <strong>85.4% to 81.2%</strong> until repaired in the gateway.</li>
-    <li><strong>Auditing stock ADAS uncovered five silent harness bugs</strong> that we fixed and regression-tested (222 offline end-to-end assertions) prior to campaigning: (1) numeric JSON values scored wrong on MGSM; (2) median of binary 0/1 per-question scores collapsing to 0 or 1; (3) analysis metadata leaking into blind designer prompts; (4) <code>vLLM 0.28</code> silently ignoring deprecated <code>guided_json</code>; and (5) in <code>_arc/search.py</code>, <code>exec(code, {{}}, locals)</code> hiding top-level imports and helper functions from <code>transform()</code>, unsafe <code>eval()</code>, in-place mutation of shared task grids, and a <code>test_iuput</code> attribute typo.</li>
-    <li>Our fidelity audit also documented two intentional protocol differences in our open panels (an informed worker-accuracy note in the designer prompt and strict JSON schema replies omitting <code>reflection</code> carryover), with a blind stock-format MGSM control (<code>pmg_qwen3.5-35b-a3b_stock</code>, Batch 15 Control C) queued to verify their neutrality; on Copilot, operational lessons included pacing calls (rate-limited Sonnet retries still billed 339 credits), holding <code>caffeinate -s</code> across sleep cycles, and disabling Claude Opus 5.5 after the endpoint rejected the ADAS worker system prompt with HTTP 400.</li>
+    <li><strong>Hosted APIs shift beneath long-running campaigns:</strong> between October and November 2026, Copilot began withholding <strong>100%</strong> of Claude Haiku 5.5 worker replies requesting JSON (<code>finish_reason: content_filter</code>; 2,329 of 2,700 calls blocked in voided wave 1, while Haiku <em>designer</em> calls saw only 2.4% filtering), ignored <code>temperature</code> across all SDK calls, billed a hidden <code>claude-sonnet-5</code> pre-call on 71,394 of 89,264 Claude Sonnet 5.5 requests (+63% to +81% cost per affected call), rejected ADAS worker system prompts on Claude Opus 5.5 with HTTP 400, and experienced a 3-hour service outage across the 346k-call crossover run. A post-campaign code audit also caught and fixed <code>LLMAgentBase.query</code> swallowing HTTP 422 / bare-scalar worker errors as empty answers and unpacking JSON keys in arrival order rather than <code>output_fields</code> order.</li>
+    <li><strong>Auditing stock ADAS uncovered five silent harness bugs</strong> fixed and regression-tested (222+ offline end-to-end assertions) prior to campaigning: (1) numeric JSON values scored wrong on MGSM; (2) median of binary 0/1 per-question scores collapsing to 0 or 1; (3) analysis metadata leaking into blind designer prompts; (4) <code>vLLM 0.28</code> silently ignoring deprecated <code>guided_json</code>; and (5) in <code>_arc/search.py</code>, <code>exec(code, {{}}, locals)</code> hiding top-level imports and helper functions from <code>transform()</code>, unsafe <code>eval()</code>, in-place mutation of shared task grids, and a <code>test_iuput</code> attribute typo. Our fidelity audit's blind stock-format MGSM control (<code>pmg_qwen3.5-35b-a3b_stock</code>) remains queued on our HPC cluster.</li>
   </ul>
 
   <div class="l-body-outset">
-    {svg_embed("arch_mgsm_answer_first.svg", "Static dataflow diagram of Nemotron-3-Nano answer-first MGSM design", "Figure 6a. Anatomy of a silent failure: Nemotron-3-Nano's MGSM selection (gen 23, 44.6% test, -46.9 vs Debate). Amber nodes flag LLMAgentBase instances where 'answer' is requested before 'thinking', suppressing chain-of-thought deliberation.")}
+    {svg_embed("arch_mgsm_answer_first.svg", "Static dataflow diagram of Nemotron-3-Nano answer-first MGSM design", "Figure 7a. Anatomy of a silent failure: Nemotron-3-Nano's MGSM selection (gen 23, 44.6% test, -46.9 vs Debate). Amber nodes flag LLMAgentBase instances where 'answer' is requested before 'thinking', suppressing chain-of-thought deliberation.")}
   </div>
 
-  {fig_embed(5)}
+  {fig_embed(6)}
 </section>
 
-<!-- [YOUR WORDS] Add your interpretation of what the 1,090-diagram embedding analysis says about how LLMs explore code space. -->
 <section id="geometry-of-the-discovered-design-space">
   <h2>Geometry of the Discovered Design Space</h2>
   <p class="section-lead">
-    Because test accuracy compresses near benchmark ceilings or format plateaus, scalar fitness hides whether different meta-agents explore genuinely different architectures (Q7, Q8, Q9). We embedded all <strong>1,090 distinct designs</strong> (973 newly generated + 164 original GPT-3.5 entries) across <strong>seven static representations</strong>: 12 canonical AST features + diagram traits, canonical AST pq-grams {c("augsten2005approximate")} (correlating with exact tree edit distance at ρ = 0.81), Weisfeiler-Lehman dataflow graph kernels {c("shervashidze2011weisfeiler")}, raw code TF-IDF tokens, <code>all-MiniLM-L6-v2</code> prompt embeddings, <code>gte-modernbert-base</code> full-<code>forward()</code> code embeddings {c("warner2024modernbert")}, and rationale embeddings, plus within-benchmark <strong>behavioral error-set Jaccard</strong> distance.
+    Because test accuracy compresses near benchmark ceilings or format plateaus, scalar fitness hides whether different meta-agents explore genuinely different architectures (Q7, Q8, Q9). We embedded all <strong>1,356 distinct diagrams</strong> (<code>1,243</code> newly generated/control designs across open-weight, hosted, and crossover campaigns + <code>164</code> original GPT-3.5 entries) across <strong>seven static representations</strong>: 12 canonical AST features + diagram traits, canonical AST pq-grams {c("augsten2005approximate")} (correlating with exact tree edit distance at ρ = 0.81), Weisfeiler-Lehman dataflow graph kernels {c("shervashidze2011weisfeiler")}, raw code TF-IDF tokens, <code>all-MiniLM-L6-v2</code> prompt embeddings, <code>gte-modernbert-base</code> full-<code>forward()</code> code embeddings {c("warner2024modernbert")}, and rationale embeddings, plus within-benchmark <strong>behavioral error-set Jaccard</strong> distance (computed over held-out test questions for open vLLM panels and over validation questions for lean-tested Copilot campaigns).
   </p>
   <ul>
-    <li><strong>Designers leave recognizable cross-task fingerprints in prose and lexical style far more than in graph wiring (Q8):</strong> 1-nearest-neighbor classification across <em>unseen benchmarks</em> identifies which designer wrote a workflow at <strong>60.1%</strong> from rationales (permutation null 8.1%), <strong>49.2%</strong> from code tokens (null 7.9%), and <strong>45.2%</strong> from ModernBERT code embeddings (null 6.5%), but drops to <strong>25.1%</strong> on pure Weisfeiler-Lehman dataflow topology (null 9.5%). Across independent replicates on the same task (Copilot Luna), cross-run designer identification reaches <strong>77% to 83%</strong> across every static view (null 36% to 41%).</li>
+    <li><strong>Designers leave recognizable cross-run and cross-benchmark fingerprints in prose and code far more than in graph wiring (Q8):</strong> across all experiments, <strong>5-nearest-neighbor classification</strong> excluding the same run identifies which designer wrote a workflow at <strong>65.0%</strong> from rationales (permutation null 11.2%), <strong>58.2%</strong> from code tokens (null 11.2%), and <strong>53.7%</strong> from ModernBERT code embeddings (null 10.8%), dropping to <strong>31.2%</strong> on pure Weisfeiler-Lehman dataflow topology (null 10.9%). Restricting neighbors strictly to <strong>unseen benchmarks</strong> (excluding same-benchmark Copilot replicates) preserves the pattern: <strong>65.2%</strong> rationale (null 15.1%), <strong>56.2%</strong> code tokens (null 16.4%), <strong>53.2%</strong> ModernBERT code (null 15.6%), and <strong>30.3%</strong> WL graph topology (null 15.4%).</li>
+    <li><strong>Designers write their own signature code regardless of the worker, while the worker dictates which questions fail:</strong> in the <code>DROP-hard</code> 2×2 crossover (<code>120</code> generated designs across <code>8</code> runs), <strong>7 of 7 static views</strong> group designs by <em>designer</em> rather than <em>worker</em>; under ModernBERT code embeddings, <strong>98.1%</strong> of a design's 5 nearest neighbors from other runs share the <strong>same designer</strong> versus <strong>36.3%</strong> sharing the <strong>same worker</strong> (<code>42.9%</code> expected by chance). Under <strong>behavioral error overlap</strong> (validation questions), the relationship flips completely: <strong>100.0%</strong> of nearest neighbors share the <strong>same worker</strong> versus <strong>47.5%</strong> sharing the designer (<code>0.0%</code> same designer on the other worker)!</li>
     <li><strong>Within-designer run-to-run variance can still exceed cross-designer structural differences:</strong> in Phase 2 on DROP, identical prompts to Claude Haiku 5.5 produced a deeply programmatic workflow family in replicate a (median <strong>66 statements</strong>, structural depth <strong>10</strong>, question-type routing in 11/30 designs) and a flat prompt-only family in replicate b (median <strong>17 statements</strong>, depth <strong>0</strong>, role specialization in 29/30 designs) that achieved the same test F1 (95.1% vs 93.4%).</li>
     <li><strong>Active parameter count, rather than total MoE size, tracks multi-agent breadth on open models:</strong> dense 14.8B and 26.9B Qwen designers build larger topologies (up to 6.9 agents/design) than 3.4B-to-5.7B-active MoEs (gpt-oss-120b writes no larger graphs than gpt-oss-20b despite 5.6× total parameters), while Nemotron-3-Super pairs few static roles with high loop multiplicity (~35 calls/question on both MMLU and MGSM).</li>
-    <li><strong>Code similarity predicts shared failure modes only when designs genuinely diversify:</strong> Mantel Spearman correlation between ModernBERT code distance and per-question error overlap is strong on <strong>ARC (ρ = 0.68)</strong> and <strong>Copilot Haiku DROP (ρ = 0.70)</strong>, modest on open MMLU (ρ = 0.29), MGSM (ρ = 0.25), and DROP (ρ = 0.22), and near zero on Copilot Luna (ρ = -0.09).</li>
-    <li><strong>Substantial search compute is spent re-evaluating near-copies, yet small edits can trigger large score swings:</strong> <strong>10% to 22%</strong> of open-model validation worker calls on MMLU, MGSM, and DROP, and <strong>59%</strong> on Copilot Haiku DROP (<strong>32%</strong> on Copilot Luna; <strong>0%</strong> on ARC), go to near-identical duplicates or prompt-only edits of earlier archive designs. At the same time, the fitness landscape on DROP is rugged: <strong>52.9%</strong> of near-identical or prompt-only child designs move validation F1 by more than 10 points (median absolute gap <strong>10.5 F1</strong>, exceeding random pairs at <strong>8.7 F1</strong>).</li>
-    <li><strong>Static code embeddings are too weak to prune candidate evaluations safely (Q9):</strong> leave-one-generation-out k-NN surrogates achieve within-run rank correlations of only ρ = -0.10 to 0.33 across all seven static layers; rejecting candidates predicted below a run's running median discards <strong>8% to 88%</strong> of top-quartile designs and loses <strong>1 to 6 actual validation winners</strong> per benchmark.</li>
+    <li><strong>Code similarity predicts shared failure modes mainly when designs diversify structurally:</strong> Mantel Spearman correlation between ModernBERT code distance and per-question error overlap is strong on <strong>open ARC (ρ = 0.68)</strong> and <strong>Copilot Haiku DROP (ρ = 0.70)</strong>, moderate on <strong>DROP-hard (ρ = 0.28)</strong>, open MMLU (ρ = 0.29), MGSM (ρ = 0.25), and DROP (ρ = 0.22), and weak on ARC-hard v2 (ρ = 0.10) and stock Luna DROP (ρ = -0.09).</li>
+    <li><strong>Substantial search compute goes to re-evaluating near-copies, and static embeddings cannot safely prune evaluations (Q9):</strong> <strong>10% to 35%</strong> of validation worker calls across MMLU, MGSM, DROP, and DROP-hard (<strong>59%</strong> on stock Haiku DROP; <strong>14%</strong> on ARC-hard v2; <strong>0%</strong> on open ARC) evaluate near-identical duplicates or prompt-only edits, yet 52.9% of near-identical edits on open DROP swing validation F1 by &gt;10 points, and causal prefix-only k-NN surrogates (ρ &le; 0.33) lose <strong>1 to 6 actual validation winners</strong> per benchmark.</li>
   </ul>
 </section>
 
-<!-- [YOUR WORDS] Conclude in your own voice: what should the agentic ML community build, stop doing, or rethink next? -->
-<section id="research-questions-and-takeaways">
-  <h2>Research Questions and Takeaways</h2>
+<section id="synthesis-seven-core-questions-and-takeaways">
+  <h2>Synthesis Seven Core Questions and Takeaways</h2>
   <p class="section-lead">
-    Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram structural analysis together yields direct answers to our nine pre-registered research questions (<code>Q1</code>–<code>Q9</code>) and concrete takeaways for agentic system design {c("sutton2019bitter")}.
+    Synthesizing all <strong>52 designer searches</strong>, <strong>4 random controls</strong>, <strong>batch-15 reviewer controls</strong>, and the <strong>1,356-diagram structural analysis</strong> directly answers both the seven overarching synthesis questions from our post-crossover assessment and our nine pre-registered research questions (<code>Q1</code>–<code>Q9</code>) {c("sutton2019bitter")}.
   </p>
 
   <div class="table-scroll l-body-outset">
     <table>
       <thead>
         <tr>
+          <th>Synthesis Question</th>
+          <th>Verdict</th>
+          <th>Core Evidence Across Open-Weight and Hosted Campaigns</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><strong>1. Does searching for a specialized agent beat standard methods reliably?</strong></td>
+          <td class="bad-txt"><strong>No</strong></td>
+          <td>Only <strong>6 of 52 (12%)</strong> searches beat the strongest control (0/8 MMLU, 0/8 MGSM, 0/3 open DROP vs SC, 0/14 stock Copilot DROP, 0/6 DROP-hard Luna vs pooled Format-CoT; wins cluster on unsaturated ARC and Sonnet-for-Sonnet DROP-hard), with 2.5 to 11.8 pt replicate swings.</td>
+        </tr>
+        <tr>
+          <td><strong>2. Does choice of designer or choice of worker matter more?</strong></td>
+          <td><strong>Worker (~2.5×; confounded in 2×2)</strong></td>
+          <td>In the DROP-hard 2×2 crossover, the worker effect is <strong>+8.2 F1 [+5.6, +11.0]</strong> vs <strong>+3.3 F1 [+1.7, +5.0]</strong> for the designer (interaction <strong>+4.7 [+1.7, +7.7]</strong>; caveats: Amendment 2 confounded worker tier with family and <code>gpt-5.6-luna</code> split selection, and CIs omit <code>n = 2</code> run variance); open worker choice independently spans 47 to 79 pts vs 1 to 3 pts across working designers.</td>
+        </tr>
+        <tr>
+          <td><strong>3. Does size of designer or size of worker matter more?</strong></td>
+          <td><strong>Worker capability &amp; post-training</strong></td>
+          <td>Open designer total and active parameters do not track top test score (ρ = -0.31 to +0.26; 27B–35B Qwen3.5 beats 117B–121B models). For workers, reasoning RL beats raw parameter count (3.5B-active MoEs 57%–65% vs 14.7B Phi-4 11% on ARC).</td>
+        </tr>
+        <tr>
+          <td><strong>4. Do designer results correlate with public leaderboards?</strong></td>
+          <td><strong>Moderately positive</strong></td>
+          <td>Artificial Analysis Intelligence Index rank correlates positively with open-panel test accuracy (ρ = +0.62 MMLU, +0.38 MGSM) and consistency (ρ = +0.53, +0.57). Copilot follows <code>Sonnet &gt; Haiku &gt; Luna</code> on DROP-hard, while <code>Luna &gt; Haiku</code> on ARC-hard matches agentic sub-benchmarks (<code>AutomationBench-AA</code> 53%–60% vs 35%).</td>
+        </tr>
+        <tr>
+          <td><strong>5. Must the designer be bigger, smaller, same-family, or self-design?</strong></td>
+          <td><strong>Capability-tier match</strong></td>
+          <td>Weak designers bottleneck strong workers (Haiku-for-Sonnet trails Sonnet-for-Sonnet by <strong>-5.7 F1</strong>), whereas bigger designers barely help weak workers (+1.0 on DROP-hard Luna at 60× designer cost). Self-design has no special advantage; cross-family pairing works cleanly.</td>
+        </tr>
+        <tr>
+          <td><strong>6. Do open models and Copilot models contradict each other?</strong></td>
+          <td class="good-txt"><strong>No</strong></td>
+          <td>All three apparent divergences (Format-CoT sufficiency on stock DROP vs open Mistral-7B, worker-free DSLs on 11%-CoT Phi-4 vs 0/142 on 72%-CoT Luna, and vLLM context caps vs hosted content filters) resolve via worker capability and serving mechanics.</td>
+        </tr>
+        <tr>
+          <td><strong>7. Does benchmark saturation play a central role?</strong></td>
+          <td class="good-txt"><strong>Yes, centrally</strong></td>
+          <td>Classic MMLU, MGSM, GPQA, stock DROP (94%–95% Format-CoT), and stock 5×5 ARC (92%–98% 1-call) sit at the ceiling, compressing real gains and turning 4k truncation or format mismatches into fake +13 to +28 pt wins; unsaturated splits immediately restored real signal.</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="table-scroll l-body-outset">
+    <table>
+      <thead>
+        <tr>
           <th>ID</th>
-          <th>Research Question</th>
-          <th>Empirical Answer After One Year</th>
+          <th>Pre-Registered Question</th>
+          <th>Empirical Answer Across All 56 Search Cells</th>
         </tr>
       </thead>
       <tbody>
         <tr>
           <td><strong>Q1</strong></td>
           <td>Does scaffolding still pay when models reason internally?</td>
-          <td><strong>Mostly no.</strong> Native single-call reasoning matches or beats every multi-call scaffold on MGSM (90.5% vs 90.6% Debate) and ARC (+10 to +26 over 4k scaffolds). Search pays clearly only on non-reasoning Phi-4 on ARC (+9.4 to +15.1).</td>
+          <td><strong>Rarely on saturated tasks; conditionally on unsaturated ones.</strong> Native single-call reasoning matches 7-call Debate on MGSM (90.5% vs 90.6%) and beats 4k scaffolds on ARC (+10 to +26). Scaffolding pays when the worker lacks reasoning (Phi-4 ARC +9.4 to +15.1) or on audited unsaturated tasks with a matched frontier designer (Sonnet DROP-hard +5.5/+6.2 vs pooled Format-CoT; ARC-hard v2 +8.5/+9.9).</td>
         </tr>
         <tr>
           <td><strong>Q2</strong></td>
           <td>Where is the accuracy–cost crossover?</td>
-          <td><strong>At 1-call Format-CoT on a small model.</strong> On hosted DROP, Haiku 5.5 Format-CoT (94.8% F1 at 0.022 credits/q) dominates 5-to-7-call searched scaffolds (0.13 to 0.28 credits/q); frontier models add at most +1.6 F1 at 8× to 23× cost.</td>
+          <td><strong>Upgrade and format the single-call worker first.</strong> On stock DROP, Haiku Format-CoT (94.8% at 0.022 cr/q) dominates searched scaffolds; on DROP-hard, 1-call Sonnet Format-CoT (76.6% pooled at 0.54 cr/q) beats every multi-call Luna scaffold (best 72.7%), and Sonnet-for-Sonnet wins (+5.9 F1 mean vs pooled) cost 5× to 10× more (2.7 to 5.3 cr/q, including uneven <code>claude-sonnet-5</code> pre-call double-billing).</td>
         </tr>
         <tr>
           <td><strong>Q3</strong></td>
           <td>Does unpenalized search know when to stop adding machinery?</td>
-          <td><strong>No.</strong> Without explicit token penalties, meta-agents routinely inflate call counts 5× to 12× (up to 45 calls/task on ARC and 54 calls/q on MGSM) even when accuracy plateaus at baseline level.</td>
+          <td><strong>No.</strong> Without explicit token penalties, meta-agents inflate call counts 4× to 12× (up to 45 calls/task on open ARC and 54 calls/q on MGSM) even when test accuracy plateaus at the baseline.</td>
         </tr>
         <tr>
           <td><strong>Q4</strong></td>
           <td>Are internal reasoning and external scaffolding substitutes or complements?</td>
-          <td><strong>Substitutes on open models; both inert on hosted DROP.</strong> Native reasoning replaces 7-call Debate on MGSM and multi-call seeds on ARC; on hosted DROP, 3.4× reasoning tokens and 6× calls each move F1 by &lt;0.5 points once format is specified.</td>
+          <td><strong>Substitutes on open math/ARC; inert on stock DROP.</strong> Native reasoning replaces multi-call seeds on MGSM and ARC; dialing hosted worker effort from low to high moves Format-CoT and searched designs by &le;0.7 F1.</td>
         </tr>
         <tr>
           <td><strong>Q5</strong></td>
           <td>Do discovered designs transfer across workers?</td>
-          <td><strong>Only relative to weak baselines.</strong> Transferred designs beat Self-Consistency by +4.6 to +14.1 F1 on unseen workers, but lose by -3.0 to -14.8 F1 against 1-call Format-CoT because code normalizers overfit the source worker.</td>
+          <td><strong>Only relative to weak baselines.</strong> Transferred designs keep +4.6 to +14.1 F1 leads over Self-Consistency on unseen workers, but trail 1-call Format-CoT by -3.0 to -14.8 F1 because programmatic post-processors overfit source-worker phrasing.</td>
         </tr>
         <tr>
           <td><strong>Q6</strong></td>
           <td>What actually breaks in meta-agent search?</td>
-          <td><strong>Silent semantics, not syntax.</strong> Answer-first JSON schemas (59/60 broken on MGSM), brittle vote fallbacks, 4k JSON truncation of reasoning traces, 65k prompt-archive overflows, and output-parser mismatches dominate failures.</td>
+          <td><strong>Silent semantics and platform shifts, not syntax.</strong> Answer-first JSON schemas (59/60 broken on MGSM), brittle vote fallbacks, 4k JSON truncation, 65k prompt overflows, and hosted provider shifts (Haiku JSON content-filtering, hidden billed Sonnet pre-calls) dominate.</td>
         </tr>
         <tr>
           <td><strong>Q7</strong></td>
           <td>What do discovered agents actually look like?</td>
-          <td><strong>Ensembles, typed debate, metric normalizers, and occasional hardcoded solvers.</strong> Standout wins either exploit executable feedback (ARC consensus/diagnostics), match evaluation formatting (Copilot DROP), or solve tasks directly in Python without the worker (gpt-oss-120b BFS on ARC).</td>
+          <td><strong>Typed verification, metric normalizers, leave-one-out synthesis, dihedral ensembling, and occasional hardcoded DSLs.</strong> Leave-one-out cross-validation over ARC examples emerged independently in 4 of 6 ARC-hard searches.</td>
         </tr>
         <tr>
           <td><strong>Q8</strong></td>
           <td>Does designer scale or identity change design character?</td>
-          <td><strong>Identity and active parameters shape style, but run variance is huge.</strong> Designers are identifiable across tasks (60% via rationale, 49% via tokens), and higher active-parameter models build wider graphs, yet two runs of the same model can split between 66-line code and 17-line prompts.</td>
+          <td><strong>Designer identity dictates code style; worker identity dictates errors.</strong> Across 1,356 diagrams, rationales (65%) and code (54%) identify the designer across tasks. On DROP-hard, 98% of code nearest neighbors share the designer, while 100% of behavioral error neighbors share the worker.</td>
         </tr>
         <tr>
           <td><strong>Q9</strong></td>
           <td>What predicts whether a generated agent performs well?</td>
-          <td><strong>Validation score (ρ = 0.64–0.93), schema field order, and format alignment.</strong> Static code/graph embeddings weakly predict within-run rank (ρ ≤ 0.33) and cannot safely prune evaluations without losing winners.</td>
+          <td><strong>Validation score (ρ = 0.64–0.93), schema field order, and surface-form alignment.</strong> Static code/graph k-NN surrogates weakly predict within-run rank (ρ &le; 0.33) and lose 1 to 6 winners per benchmark if used for pruning.</td>
         </tr>
       </tbody>
     </table>
@@ -1885,12 +2352,12 @@ Bringing both campaigns, the batch-15 reviewer controls, and the 1,090-diagram s
   <div class="takeaways-box">
     <h3 id="key-takeaways">Key Takeaways</h3>
     <ul>
-      <li><strong>Benchmark against the strongest single-call and seed baselines, never Self-Consistency alone:</strong> across 36 searches, switching the reference baseline from Self-Consistency to the strongest seed or format-matched CoT flips the headline success rate from <strong>20/36 (56%)</strong> to <strong>2/36 (6%)</strong>.</li>
-      <li><strong>Audit answer formatting before claiming architectural discovery:</strong> a single sentence aligning CoT output with DROP's F1 metric matched 30 generations of evolutionary search at <strong>8% to 15%</strong> of the inference cost, and parser quirks alone shifted baseline scores by <strong>4 to 8 points</strong> on MMLU and GPQA.</li>
-      <li><strong>Never force reasoning models to emit chain-of-thought inside capped JSON strings:</strong> separating native <code>&lt;think&gt;...&lt;/think&gt;</code> channels from structured output eliminates 22% to 45% call truncation and lets a single worker call match or beat 5-to-7-call debate and ensemble scaffolds at a fraction of the tokens.</li>
-      <li><strong>Reserve automated workflow search for weak/non-reasoning workers or tasks with executable ground-truth feedback:</strong> ADAS delivered large, genuine gains (+9.4 to +15.1 points) precisely where the worker lacked native deliberation (Phi-4) <em>and</em> candidate programs could be tested against concrete input-output examples (ARC).</li>
-      <li><strong>Run a zero-cost empty-worker audit (<code>worker_free_check</code>) whenever generated workflows execute Python:</strong> when meta-agents are stronger than workers, search rewards the meta-agent for hardcoding domain solvers inside <code>forward()</code> (solving 7/60 ARC test tasks with zero worker calls), which is a valid synthesis outcome but measures <em>designer</em> knowledge rather than <em>worker</em> scaffolding.</li>
-      <li><strong>Enforce reasoning-before-answer schema ordering and context-window budgets in agent frameworks:</strong> banning <code>answer</code>-first JSON field declarations prevents 98% of catastrophic MGSM collapses (59/60 designs), and pruning or summarizing archive history is mandatory once search exceeds ~20 generations on 64k-context models.</li>
+      <li><strong>Benchmark against the strongest single-call and seed baselines (pooling repeated baseline runs), never Self-Consistency alone:</strong> across 52 designer searches, switching the reference baseline from Self-Consistency to the strongest seed or pooled format-matched CoT flips our headline win rate from <strong>31/52 (60%)</strong> to <strong>6/52 (12%)</strong>.</li>
+      <li><strong>Upgrade and properly format the worker before searching over multi-agent scaffolds:</strong> in our 2×2 crossover on <code>DROP-hard</code>, the worker contrast was <strong>2.5×</strong> the designer contrast (<strong>+8.2 vs +3.3 F1</strong>, subject to Amendment 2 family and split-selection caveats), and a single Format-CoT call on Sonnet 5.5 (76.6% pooled) beat every multi-call workflow searched for GPT-6 Luna (best 72.7%).</li>
+      <li><strong>Match designer capability to worker capability when search is warranted, regardless of model family:</strong> weak designers bottleneck strong workers (Haiku-for-Sonnet trailed Sonnet-for-Sonnet by <strong>-5.7 F1</strong>), frontier designers add little over capable lightweight designers on weak text workers (+1.0 F1 on Luna DROP-hard at ~60× designer cost), and self-design confers no special advantage over cross-family pairing.</li>
+      <li><strong>Screen for benchmark saturation (&lt;85% best fixed baseline) and audit answer formatting before running search:</strong> ceiling compression on classic MMLU, MGSM, GPQA, stock DROP (94%–95% Format-CoT), and stock 5×5 ARC (92%–98% 1-call) masks real interaction effects while turning output-parser or format mismatches into +12 to +25 point mirages.</li>
+      <li><strong>Never force reasoning models to emit chain-of-thought inside capped JSON strings, and forbid <code>answer</code>-first field schemas:</strong> separating native <code>&lt;think&gt;...&lt;/think&gt;</code> channels eliminates 22% to 45% call truncation and lets 1 call match 7-call Debate on MGSM (90.5% vs 90.6%), while enforcing reasoning-before-answer JSON schemas prevents <strong>59 of 60</strong> catastrophic math collapses.</li>
+      <li><strong>Target unsaturated tasks with executable ground-truth feedback, and always run empty-worker attribution (<code>worker_free_check</code> / <code>--worker_disabled</code>):</strong> genuine algorithmic discoveries, such as consensus program synthesis (+9.4 to +15.1 on Phi-4 ARC), leave-one-out demonstration cross-validation (+8.5 on ARC-hard v2), and dihedral test-time augmentation (+9.9 on ARC-hard v2), arise when candidate code can be verified on examples, and zero-worker audits cleanly separate worker orchestration (0/142 on ARC-hard v2) from designer-written solvers (7/60 on Phi-4 ARC).</li>
     </ul>
   </div>
 </section>
@@ -1986,7 +2453,7 @@ def build_standalone_html(
         f"  abstract = {{{POST_DESCRIPTION}}},\n"
         "  booktitle = {ICLR Blogposts 2026},\n"
         "  year = {2026},\n"
-        "  date = {April 27, 2026}\n"
+        "  date = {November 30, 2026}\n"
         "}"
     )
 
@@ -2342,8 +2809,8 @@ tr:last-child td {{ border-bottom: 0; }}
     <div class="d-byline">
       <div><span>Authors</span><strong>Anonymous</strong></div>
       <div><span>Affiliation</span>Anonymous (Double-Blind Review)</div>
-      <div><span>Published</span>April 27, 2026</div>
-      <div><span>Scope</span>973 Generated Designs · 38 Search Cells · 5 Benchmarks</div>
+      <div><span>Updated</span>November 30, 2026 (ICLR Blogposts Track preview)</div>
+      <div><span>Scope</span>1,243 Archived Designs (1,133 Designer + 110 Random) · 56 Cells · 7 Splits</div>
     </div>
   </div>
 </div>

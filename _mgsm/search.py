@@ -5,11 +5,13 @@ import os
 import random
 import re
 import sys
+import threading
 import time
 from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+import openai
 from tqdm import tqdm
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -58,6 +60,7 @@ WORKER_CLIENT = None
 META_CLIENT = None
 # Designer reply schema; None (--stock_meta_format) means json_object, as stock ADAS.
 META_SCHEMA = AGENT_DESIGN_SCHEMA
+_QUESTION_CTX = threading.local()
 
 
 def configure_clients(worker=None, meta=None):
@@ -160,39 +163,43 @@ class LLMAgentBase():
         # (analysis Layer 2) reconstructible after the fact.
         input_authors = [i.author for i in input_infos if isinstance(i, Info)]
         input_names = [i.name for i in input_infos if isinstance(i, Info)]
+        q_idx = getattr(_QUESTION_CTX, "idx", None)
         call_error = None
+        response_json = {}
         try:
-            response_json = {}
             response_json = get_json_response_from_gpt(prompt, self.model, system_prompt, self.temperature)
-            assert len(response_json) == len(self.output_fields), "not returning enough fields"
+            if not isinstance(response_json, dict) or not all(k in response_json for k in self.output_fields):
+                raise AssertionError("not returning all requested fields")
         except Exception as e:
             call_error = f"{type(e).__name__}: {e}"
+            if isinstance(e, (openai.UnprocessableEntityError, openai.AuthenticationError, openai.PermissionDeniedError)):
+                get_instrumentation().log_call(
+                    agent_name=self.agent_name, agent_id=self.id, role=self.role,
+                    output_fields=self.output_fields, iteration_idx=iteration_idx,
+                    input_authors=input_authors, input_names=input_names,
+                    question_idx=q_idx, temperature=self.temperature, error=call_error,
+                )
+                raise
             if "maximum context length" in str(e) and SEARCHING_MODE:
                 get_instrumentation().log_call(
                     agent_name=self.agent_name, agent_id=self.id, role=self.role,
                     output_fields=self.output_fields, iteration_idx=iteration_idx,
                     input_authors=input_authors, input_names=input_names,
-                    temperature=self.temperature, error=call_error,
+                    question_idx=q_idx, temperature=self.temperature, error=call_error,
                 )
                 raise AssertionError("The context is too long. Please try to design the agent to have shorter context.")
-            # try to fill in the missing field
-            for key in self.output_fields:
-                if not key in response_json and len(response_json) < len(self.output_fields):
-                    response_json[key] = ''
-            for key in copy.deepcopy(list(response_json.keys())):
-                if len(response_json) > len(self.output_fields) and not key in self.output_fields:
-                    del response_json[key]
+            if not isinstance(response_json, dict):
+                response_json = {}
         get_instrumentation().log_call(
             agent_name=self.agent_name, agent_id=self.id, role=self.role,
             output_fields=self.output_fields, iteration_idx=iteration_idx,
             input_authors=input_authors, input_names=input_names,
-            temperature=self.temperature, error=call_error,
+            question_idx=q_idx, temperature=self.temperature, error=call_error,
         )
-        output_infos = []
-        for key, value in response_json.items():
-            info = Info(key, self.__repr__(), _as_text(value), iteration_idx)
-            output_infos.append(info)
-        return output_infos
+        return [
+            Info(key, self.__repr__(), _as_text(response_json.get(key, '')), iteration_idx)
+            for key in self.output_fields
+        ]
 
     def __repr__(self):
         return f"{self.agent_name} {self.id}"
@@ -608,7 +615,7 @@ def evaluate(args):
     instrumentation = get_instrumentation()
     instrumentation.set_context(phase="test")
     file_path = os.path.join(args.save_dir, f"{args.expr_name}_run_archive.json")
-    eval_file_path = str(os.path.join(args.save_dir, f"{args.expr_name}_run_archive.json")).strip(".json") + "_evaluate.json"
+    eval_file_path = file_path.removesuffix(".json") + "_evaluate.json"
     if not os.path.exists(file_path):
         # Otherwise a search that produced nothing ends in a bare FileNotFoundError
         # here, hiding whatever actually went wrong upstream.
@@ -875,15 +882,22 @@ def evaluate_forward_fn(args, forward_str):
         taskInfo = Info('task', 'User', q, -1)
         task_queue.append(taskInfo)
 
-    agentSystem = AgentSystem()
     crashes = []
 
     acc_list = []
     # A handful of scored pairs, so a zero score can be attributed to the model
     # being wrong rather than to the answer never being extracted.
     samples = []
+
+    def run_question(index):
+        _QUESTION_CTX.idx = index
+        try:
+            return _forward_for_mode(AgentSystem(), crashes)(task_queue[index])
+        finally:
+            _QUESTION_CTX.idx = None
+
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        results = list(tqdm(executor.map(_forward_for_mode(agentSystem, crashes), task_queue), total=len(task_queue)))
+        results = list(tqdm(executor.map(run_question, range(len(task_queue))), total=len(task_queue)))
 
     for q_idx, res in enumerate(results):
         try:

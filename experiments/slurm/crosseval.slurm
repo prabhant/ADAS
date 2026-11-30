@@ -55,16 +55,19 @@ spec = registry["models"][worker_key]
 print(f"TARGET_WORKER_KEY={shlex.quote(worker_key)}")
 print(f"WORKER_KEY={shlex.quote(worker_key)}")
 print(f"WORKER_MODEL={shlex.quote(spec['hf_id'])}")
+print(f"WORKER_MODEL_PATH={shlex.quote(spec.get('model_path', ''))}")
+print(f"WORKER_SERVE_ARGS={shlex.quote(spec.get('serve_args', ''))}")
 print(f"WORKER_TP={spec['tensor_parallel_size']}")
 print(f"WORKER_MAX_LEN={spec['max_model_len']}")
 print(f"WORKER_MAX_TOKENS={spec['max_output_tokens']}")
 print(f"SOURCE_CELLS={shlex.quote(' '.join(plan['source_cells']))}")
 print(f"DOMAIN={shlex.quote(plan.get('domain', 'mgsm'))}")
+print(f"VALID_SIZE={plan.get('valid_size', 128)}")
 print(f"TEST_SIZE={plan.get('test_size', 300)}")
 print(f"N_REPEAT={plan.get('n_repreat', 5)}")
 PYTHON
 )"
-export WORKER_MODEL WORKER_KEY WORKER_TP WORKER_MAX_LEN WORKER_MAX_TOKENS DOMAIN
+export WORKER_MODEL WORKER_MODEL_PATH WORKER_SERVE_ARGS WORKER_KEY WORKER_TP WORKER_MAX_LEN WORKER_MAX_TOKENS DOMAIN VALID_SIZE
 
 echo "cross-evaluating on worker $TARGET_WORKER_KEY"
 
@@ -92,11 +95,13 @@ src, dst, source_cell, target_worker = sys.argv[1:5]
 with open(src) as handle:
     archive = json.load(handle)
 
-designs = [e for e in archive if e.get("code") and e.get("raw_median_accuracy") is not None]
+# Select only among generated designs (never transfer a seed agent).
+designs = [e for e in archive if isinstance(e.get("generation"), int)
+           and e.get("code") and e.get("raw_median_accuracy") is not None]
 if not designs:
-    raise SystemExit(f"no scored designs in {src}")
+    raise SystemExit(f"no scored generated designs in {src}")
 
-best = max(designs, key=lambda e: e["raw_median_accuracy"])
+best = max(designs, key=lambda e: (e["raw_median_accuracy"], -e["generation"]))
 best = dict(best)
 best["designed_for"] = source_cell
 best["evaluated_on"] = target_worker
@@ -117,6 +122,7 @@ PYTHON
         --worker_base_url "$ADAS_WORKER_BASE_URL" \
         --meta_base_url "$ADAS_WORKER_BASE_URL" \
         --worker_max_tokens "$WORKER_MAX_TOKENS" \
+        --valid_size "$VALID_SIZE" \
         --test_size "$TEST_SIZE" \
         --n_repreat "$N_REPEAT" \
         --shuffle_seed 0 \

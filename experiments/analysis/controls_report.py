@@ -36,9 +36,10 @@ def load(path):
         return json.load(handle)
 
 
-def paired(a, b, n=4000):
+def paired(a, b, n=4000, seed=0):
+    rng = np.random.default_rng(seed)
     d = np.asarray(a, float) - np.asarray(b, float)
-    boots = d[RNG.integers(0, len(d), size=(n, len(d)))].mean(axis=1)
+    boots = d[rng.integers(0, len(d), size=(n, len(d)))].mean(axis=1)
     return d.mean(), np.percentile(boots, 2.5), np.percentile(boots, 97.5)
 
 

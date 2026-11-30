@@ -139,8 +139,16 @@ def _install_guards(policy: SandboxPolicy) -> None:
             raise PermissionError(f"sandbox: DNS resolution of {host!r} is blocked")
         return real_getaddrinfo(host, port, *args, **kwargs)
 
+    def guarded_sendto(self, data, *args):
+        address = args[-1] if args else None
+        if not _endpoint_allowed(address):
+            raise PermissionError(f"sandbox: outbound UDP to {address!r} is blocked")
+        return real_sendto(self, data, *args)
+
+    real_sendto = socket.socket.sendto
     socket.socket.connect = guarded_connect
     socket.socket.connect_ex = guarded_connect_ex
+    socket.socket.sendto = guarded_sendto
     socket.getaddrinfo = guarded_getaddrinfo
 
     # -- filesystem ---------------------------------------------------------
@@ -151,14 +159,31 @@ def _install_guards(policy: SandboxPolicy) -> None:
             return False  # file descriptors and other exotica
         return any(resolved == root or resolved.startswith(root + os.sep) for root in writable)
 
+    import io
     real_open = builtins.open
+    real_io_open = io.open
+    real_os_open = os.open
 
     def guarded_open(file, mode="r", *args, **kwargs):
         if any(flag in mode for flag in ("w", "a", "x", "+")) and not _write_allowed(file):
             raise PermissionError(f"sandbox: write access to {file!r} is blocked")
         return real_open(file, mode, *args, **kwargs)
 
+    def guarded_io_open(file, mode="r", *args, **kwargs):
+        if any(flag in mode for flag in ("w", "a", "x", "+")) and not _write_allowed(file):
+            raise PermissionError(f"sandbox: write access to {file!r} is blocked")
+        return real_io_open(file, mode, *args, **kwargs)
+
+    _OS_WRITE_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_TRUNC
+
+    def guarded_os_open(path, flags, *args, **kwargs):
+        if (flags & _OS_WRITE_FLAGS) and not _write_allowed(path):
+            raise PermissionError(f"sandbox: write access to {path!r} is blocked")
+        return real_os_open(path, flags, *args, **kwargs)
+
     builtins.open = guarded_open
+    io.open = guarded_io_open
+    os.open = guarded_os_open
 
     def _guard_path_call(func, arity: int = 1):
         def guarded(*paths, **kwargs):
@@ -181,9 +206,11 @@ def _install_guards(policy: SandboxPolicy) -> None:
         raise PermissionError("sandbox: spawning processes is blocked")
 
     os.system = _blocked
+    os.popen = _blocked
     os.fork = _blocked
     os.forkpty = _blocked
-    for name in ("execv", "execve", "execvp", "execvpe", "execl", "execle", "execlp", "spawnv", "spawnve"):
+    for name in ("execv", "execve", "execvp", "execvpe", "execl", "execle", "execlp",
+                 "spawnv", "spawnve", "posix_spawn", "posix_spawnp"):
         if hasattr(os, name):
             setattr(os, name, _blocked)
     try:
@@ -256,16 +283,34 @@ def run_sandboxed(entry_module: str, entry_func: str, kwargs: dict,
               list(sys.path), dict(env or {})),
         daemon=False,
     )
+    import time
+
     process.start()
     try:
         # Read before join: a child that put a large payload blocks on exit
-        # until the pipe is drained.
-        try:
-            status, payload = result_queue.get(timeout=policy.timeout_s)
-        except queue_mod.Empty:
-            raise SandboxTimeout(
-                f"Sandboxed evaluation exceeded {policy.timeout_s:.0f}s wall clock"
-            ) from None
+        # until the pipe is drained. Poll so an abrupt child crash (OOM/SIGKILL)
+        # fails immediately instead of waiting out the entire timeout_s.
+        deadline = time.monotonic() + policy.timeout_s
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise SandboxTimeout(
+                    f"Sandboxed evaluation exceeded {policy.timeout_s:.0f}s wall clock"
+                ) from None
+            try:
+                status, payload = result_queue.get(timeout=min(1.0, remaining))
+                break
+            except queue_mod.Empty:
+                if not process.is_alive():
+                    try:
+                        status, payload = result_queue.get_nowait()
+                        break
+                    except queue_mod.Empty:
+                        raise SandboxError(
+                            f"Sandboxed child exited unexpectedly with code {process.exitcode}",
+                            failure_category="runtime_exception",
+                            original_type="ChildProcessCrash",
+                        ) from None
         process.join(timeout=60)
     finally:
         if process.is_alive():

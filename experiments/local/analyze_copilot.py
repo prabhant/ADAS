@@ -88,17 +88,29 @@ def panel_row(cell: str, results_root: str) -> Optional[dict]:
     generated = [(i, e) for i, e in enumerate(archive) if isinstance(e.get("generation"), int)]
     seeds = [(i, e) for i, e in enumerate(archive) if e.get("generation") == "initial"]
     row: dict = {"cell": cell, "generations": len(generated)}
-    budget = os.path.join(results_root, cell, cell, "budget_summary.json")
-    if os.path.exists(budget):
-        summary = json.load(open(budget))
-        row.update(attempts=summary.get("attempts"), failures=summary.get("failure_histogram"))
+    import glob
+    budgets = sorted(glob.glob(os.path.join(results_root, cell, cell, "*budget_summary.json")))
+    if budgets:
+        summaries = [json.load(open(p)) for p in budgets]
+        hist: Dict[str, int] = {}
+        for s in summaries:
+            for k, v in (s.get("failure_histogram") or {}).items():
+                hist[k] = hist.get(k, 0) + int(v)
+        row.update(attempts=sum(s.get("attempts", 0) for s in summaries), failures=hist)
     if not generated:
         return row
     sel_i, sel = max(generated, key=lambda ie: (ie[1].get("raw_median_accuracy", 0.0), -ie[1]["generation"]))
+    sel_tested = tested.get(sel_i) or {}
+    sel_tres = sel_tested.get("test_resource") or {}
+    n_test = len(sel_tested.get("test_per_question") or [])
+    sel_calls = (sel_tres["n_calls"] / n_test if n_test and "n_calls" in sel_tres
+                 else (sel.get("resource") or {}).get("calls_per_question"))
+    sel_credits = (sel_tres["credits"] / n_test if n_test and "credits" in sel_tres
+                   else (sel.get("resource") or {}).get("credits_per_question"))
     row.update(selected_name=sel["name"], selected_generation=sel["generation"],
                selected_validation=sel.get("raw_median_accuracy"),
-               selected_calls_per_question=(sel.get("resource") or {}).get("calls_per_question"),
-               selected_credits_per_question=(sel.get("resource") or {}).get("credits_per_question"),
+               selected_calls_per_question=sel_calls,
+               selected_credits_per_question=sel_credits,
                broken=sum(1 for _, e in generated if e.get("raw_median_accuracy", 0) < 0.3))
     seed_vals = [e.get("raw_median_accuracy", 0.0) for _, e in seeds]
     if seed_vals:

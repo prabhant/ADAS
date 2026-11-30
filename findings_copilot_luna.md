@@ -125,13 +125,13 @@ Both passed. In the group itself every search produced its 15 designs in 15 atte
 | Mode   | Designer         | Rep | Selected (gen)                                             | Validation | Test  | vs SC [95% CI]       | vs format-CoT [95% CI] | Calls/q | Credits/q | Credits |
 |--------|------------------|-----|------------------------------------------------------------|------------|-------|----------------------|------------------------|---------|-----------|---------|
 | seq    | GPT-6 Luna       | a   | Answer-Type Contract with Conditional Repair (10)          | 73.3%      | 80.7% | +11.6 [+9.1, +14.2]  | -13.3 [-17.5, -9.4]    | 1.0     | 0.012     | 182     |
-| seq    | GPT-6 Luna       | b   | Question Contract Parsing (3)                              | 76.5%      | 78.2% | +9.7 [+6.7, +12.8]   | -15.8 [-20.0, -11.9]   | 2.0     | 0.026     | 223     |
-| seq    | Claude Haiku 5.5 | a   | Counterfactual Falsification over Typed Extraction (13)    | 87.3%      | 93.4% | +24.4 [+20.3, +28.5] | -0.7 [-2.9, +1.6]      | 7.0     | 0.137     | 509     |
-| seq    | Claude Haiku 5.5 | b   | Typed Route with Blind Round-Trip Verification (6)         | 80.7%      | 81.6% | +12.8 [+9.5, +16.2]  | -12.4 [-16.2, -8.7]    | 5.0     | 0.079     | 377     |
-| batch3 | GPT-6 Luna       | a   | Disagreement-Triggered Two-View Arbitration (14)           | 68.2%      | 74.7% | +5.9 [+3.5, +8.3]    | -19.3 [-23.4, -15.3]   | 2.2     | 0.025     | 188     |
-| batch3 | GPT-6 Luna       | b   | Adaptive Query-Contract Executor (12)                      | 75.8%      | 80.2% | +12.1 [+9.2, +15.0]  | -13.8 [-18.2, -9.6]    | 2.0     | 0.027     | 212     |
-| batch3 | Claude Haiku 5.5 | a   | Plan-Guided Solver Panel with Format-Safe Adjudication (4) | 87.6%      | 90.1% | +20.8 [+16.7, +25.1] | -3.9 [-6.7, -1.3]      | 6.0     | 0.119     | 455     |
-| batch3 | Claude Haiku 5.5 | b   | Strategy-Diversified Evidence Verifier (4)                 | 88.7%      | 93.9% | +25.4 [+21.4, +29.5] | -0.2 [-2.4, +2.1]      | 5.0     | 0.077     | 479     |
+| seq    | GPT-6 Luna       | b   | Question Contract Parsing (3)                              | 76.5%      | 78.2% | +9.7 [+6.7, +12.8]   | -15.8 [-20.0, -11.9]   | 2.0     | 0.025     | 223     |
+| seq    | Claude Haiku 5.5 | a   | Counterfactual Falsification over Typed Extraction (13)    | 87.3%      | 93.4% | +24.4 [+20.3, +28.5] | -0.7 [-2.9, +1.6]      | 7.0     | 0.133     | 509     |
+| seq    | Claude Haiku 5.5 | b   | Typed Route with Blind Round-Trip Verification (6)         | 80.7%      | 81.6% | +12.8 [+9.5, +16.2]  | -12.4 [-16.2, -8.7]    | 5.0     | 0.078     | 377     |
+| batch3 | GPT-6 Luna       | a   | Disagreement-Triggered Two-View Arbitration (14)           | 68.2%      | 74.7% | +5.9 [+3.5, +8.3]    | -19.3 [-23.4, -15.3]   | 2.2     | 0.024     | 188     |
+| batch3 | GPT-6 Luna       | b   | Adaptive Query-Contract Executor (12)                      | 75.8%      | 80.2% | +12.1 [+9.2, +15.0]  | -13.8 [-18.2, -9.6]    | 2.0     | 0.026     | 212     |
+| batch3 | Claude Haiku 5.5 | a   | Plan-Guided Solver Panel with Format-Safe Adjudication (4) | 87.6%      | 90.1% | +20.8 [+16.7, +25.1] | -3.9 [-6.7, -1.3]      | 6.0     | 0.116     | 455     |
+| batch3 | Claude Haiku 5.5 | b   | Strategy-Diversified Evidence Verifier (4)                 | 88.7%      | 93.9% | +25.4 [+21.4, +29.5] | -0.2 [-2.4, +2.1]      | 5.0     | 0.076     | 479     |
 
 1. Headline: replicates. 8 of 8 searches are at least +5 points over Self-Consistency
    (the rule asked for most of the 8), and +3.8 to +23.6 over CoT in the same cell.
@@ -201,10 +201,11 @@ instruction attached to the call whose answer is returned:
   (sequential b). GPT-6 Luna diagnosed answer form as the problem, but as answer type,
   not as the surface form the metric scores.
 * The Haiku selections that reach format-CoT spell the surface form out in the last
-  call. Sequential a ends with a zero-temperature "Format Normalizer": "Remove units,
-  currency symbols, labels, and surrounding words. Keep any span exactly as it appears
-  in the passage." Batch b's adjudicator: "a plain number without units or commas, a
-  date, or a span copied verbatim from the passage."
+  call. Sequential a ends with a "Format Normalizer" (written with `temperature=0.0`,
+  though the Copilot SDK ignores `temperature` and serves the provider default): "Remove
+  units, currency symbols, labels, and surrounding words. Keep any span exactly as it
+  appears in the passage." Batch b's adjudicator: "a plain number without units or
+  commas, a date, or a span copied verbatim from the passage."
 * Haiku sequential b, the Haiku search that stayed 12 points below format-CoT, asks its
   type specialist for "only the final number", but its final adjudicator says only
   "Output only the single final answer".
@@ -401,7 +402,11 @@ also matches `cp1_baseline_cot_arc_gpt-6-luna`, an ARC cell (8 credits).
 * Time is confounded. Every cell drew on one account pace, so search hours compare
   shares of a pace, not designer or mode speed.
 * One worker, one domain, two replicates per arm. Replicates come from service
-  nondeterminism; there is no sampling seed.
+  nondeterminism; there is no sampling seed, and the Copilot SDK ignores `temperature`
+  (every seed and design call ran at the provider's default temperature).
+* `Calls/q` and `Credits/q` in the designer search table now reflect actual test-set
+  `test_resource` per question (previously `replication_report.py` read validation
+  `resource`, which differed by ~1–3%).
 * Test answers are not logged, only per-question F1, so the zero-score analysis shows
   where designs fail, not what they wrote. Logging the answer text in the test path would
   allow a direct error taxonomy.

@@ -46,6 +46,10 @@ function refRange(name) {
 }
 function refFile(name) {
   if (name.startsWith("copilot.")) return "findings_copilot.md";
+  if (name.startsWith("xover.")) return "findings_copilot_crossover.md";
+  if (name.startsWith("assess.")) return "study_assessment_2026-11-26.md";
+  if (name.startsWith("xplan.")) return "experimental_plan_copilot_crossover.md";
+  if (name === "crossoverLog") return "RUNLOG.md";
   if (["dropPanel", "dropSetup", "batch15", "workerFree", "fidelity", "mgsmFinal"].includes(name)) return "RUNLOG.md";
   if (name === "lunaPlan") return "experimental_plan_copilot.md";
   if (name.startsWith("questions.")) return "questions.md";
@@ -276,7 +280,7 @@ function forest(target, rows, options = {}) {
 }
 function designerName(id) { return DESIGNER[id]?.name || id; }
 function designerShort(id) { return DESIGNER[id]?.short || id; }
-const DESIGNER_ORDER = ["qwen30", "qwen35", "nano", "oss20", "oss120", "super", "qwen14", "qwen27", "haiku", "luna", "random", "seed"];
+const DESIGNER_ORDER = ["qwen30", "qwen35", "nano", "oss20", "oss120", "super", "qwen14", "qwen27", "haiku", "luna", "sonnet", "random", "seed"];
 function byDesigner(a, b) { return DESIGNER_ORDER.indexOf(a.designer) - DESIGNER_ORDER.indexOf(b.designer); }
 
 // ---- Packed archives (design atlas and code) -------------------------------------------

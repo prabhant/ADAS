@@ -186,6 +186,10 @@ def references(root: str, dataset: str, worker: str, n_tasks: Optional[int]) -> 
         cell = Cell(root, f"{prefix}_{tag}_{worker}{suffix}")
         out[f"cot{suffix}"] = units(cell.test_vector(name=COT), n_tasks)
         out[f"control{suffix}"] = units(cell.test_vector(name=control), n_tasks)
+    if out.get("control") is not None and out.get("control_rerun") is not None:
+        out["control_pooled"] = 0.5 * (out["control"] + out["control_rerun"])
+    else:
+        out["control_pooled"] = out.get("control") if out.get("control") is not None else out.get("control_rerun")
     return out
 
 
@@ -219,7 +223,9 @@ def summarize(cell: Cell, refs: dict, n_tasks: Optional[int]) -> dict:
                calls_per_question=res["n_calls"] / n_runs if "n_calls" in res else None,
                credits_per_question=res["credits"] / n_runs if "credits" in res else None,
                vs_best_seed=delta(vec, best_seed_vec), vs_sc=delta(vec, units(cell.test_vector(name=SC), n_tasks)),
-               vs_control=delta(vec, refs.get("control")))
+               vs_control=delta(vec, refs.get("control_pooled")),
+               vs_control_run1=delta(vec, refs.get("control")),
+               vs_control_run2=delta(vec, refs.get("control_rerun")))
     out["_vector"] = vec
     return out
 
@@ -273,9 +279,10 @@ def report(root: str) -> dict:
                                  fmt(s.get("vs_best_seed")), fmt(s.get("vs_control")),
                                  f"{s['credits_per_question']:.3f}" if s.get("credits_per_question") is not None else "-",
                                  f"{s['credits']:.0f}", "done" if s["done"] else "pending"])
-        md.append("\nSearches (selected = best validation, earliest generation on ties):\n")
+        md.append("\nSearches (selected = best validation, earliest generation on ties; vs control uses the "
+                  "pooled mean of both reference runs):\n")
         md.append(table(["Designer", "Worker", "Rep", "Designs", "Selected (gen)", "Best val", "Median val",
-                         "Above best seed", "Test", "vs best seed [95% CI]", "vs control [95% CI]",
+                         "Above best seed", "Test", "vs best seed [95% CI]", "vs pooled control [95% CI]",
                          "Credits/q", "Credits", "State"], rows))
 
         # Designer comparisons within a worker, replicate by replicate.
@@ -291,7 +298,8 @@ def report(root: str) -> dict:
                                                  (d2, worker, "a"): -0.5, (d2, worker, "b"): -0.5})
                     section["comparisons"].append({"worker": worker, "a": d1, "b": d2, "replicate": "mean", "delta": pooled})
                     comp_rows.append([SHORT[worker], f"{SHORT[d1]} minus {SHORT[d2]}", "mean of a, b", fmt(pooled)])
-        md.append("\nDesigners compared on the same worker (selected designs, test):\n")
+        md.append("\nDesigners compared on the same worker (selected designs, test; CIs resample test units "
+                  "for the n=2 realized runs and do not include run-to-run search variance):\n")
         md.append(table(["Worker", "Designer contrast", "Replicate", "Difference [95% CI]"], comp_rows))
 
         if SONNET in spec["designers"]:
@@ -305,7 +313,8 @@ def report(root: str) -> dict:
                 weights = {(d, wk, rep): scale * sg[pos] for (d, wk), sg in signs.items() for rep in REPLICATES}
                 effects[name] = contrast(selected, weights)
             section["crossover"] = effects
-            md.append("\nCrossover, Haiku and Sonnet designing for Luna and for Sonnet (replicates averaged):\n")
+            md.append("\nCrossover, Haiku and Sonnet designing for Luna and for Sonnet (replicates averaged; "
+                      "CIs resample test questions only, not search runs):\n")
             md.append(table(["Effect", "Estimate [95% CI]"], [[k, fmt(v)] for k, v in effects.items()]))
 
         random_cell = Cell(root, f"cpx_{dataset[0]}random_{spec['tag']}_{WEAK}")

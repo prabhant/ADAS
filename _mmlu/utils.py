@@ -29,10 +29,13 @@ def extract_choice(text, options=None):
     text = str(text).strip()
     if _SEVERAL_CHOICES.search(text):
         return None
-    for pattern in (_BARE_CHOICE, _LEADING_CHOICE, _STATED_CHOICE):
+    for pattern in (_BARE_CHOICE, _LEADING_CHOICE):
         match = pattern.search(text)
         if match:
             return "ABCD".index(match.group(1))
+    stated = list(_STATED_CHOICE.finditer(text))
+    if stated:
+        return "ABCD".index(stated[-1].group(1))
     if options:
         hits = [i for i, option in enumerate(options)
                 if _normalise(option) and _normalise(option) == _normalise(text)]

@@ -244,28 +244,50 @@ def extract_features(code: str) -> Dict[str, Any]:
     has_context_accumulation = False
     n_statements = sum(1 for node in ast.walk(tree) if isinstance(node, ast.stmt))
 
+    # Track list variables passed as input_infos to agent calls so only genuine
+    # context accumulation (not voting/answer collection lists) sets the flag.
+    agent_input_vars: Set[str] = set()
+    appended_vars: Set[str] = set()
+
+    def _is_agent_call(call_node: ast.Call) -> bool:
+        func = call_node.func
+        if isinstance(func, ast.Name) and func.id in agent_names:
+            return True
+        if isinstance(func, ast.Attribute) and func.attr in ("query", "__call__"):
+            return True
+        if isinstance(func, ast.Subscript) and isinstance(func.value, ast.Name) and func.value.id in agent_names:
+            return True
+        return False
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Call):
             func = node.func
-            if isinstance(func, ast.Name) and func.id in agent_names:
+            if _is_agent_call(node):
                 n_call_sites += 1
-            elif isinstance(func, ast.Attribute) and func.attr in ("query", "__call__"):
-                n_call_sites += 1
-            elif isinstance(func, ast.Subscript):
-                n_call_sites += 1  # agents[i](...) inside a loop
+                if node.args:
+                    for sub in ast.walk(node.args[0]):
+                        if isinstance(sub, ast.Name):
+                            agent_input_vars.add(sub.id)
+                for kw in node.keywords:
+                    if kw.arg == "input_infos":
+                        for sub in ast.walk(kw.value):
+                            if isinstance(sub, ast.Name):
+                                agent_input_vars.add(sub.id)
             elif isinstance(func, ast.Name) and func.id in AGGREGATION_MARKERS:
                 has_aggregation = True
             elif isinstance(func, ast.Attribute):
                 if func.attr in AGGREGATION_MARKERS:
                     has_aggregation = True
-                if func.attr in ("extend", "append"):
-                    has_context_accumulation = True
+                if func.attr in ("extend", "append") and isinstance(func.value, ast.Name):
+                    appended_vars.add(func.value.id)
         if isinstance(node, ast.If):
             n_branches += 1
             if _reads_content(node.test):
                 has_dynamic_routing = True
         if isinstance(node, ast.Name) and node.id in AGGREGATION_MARKERS:
             has_aggregation = True
+
+    has_context_accumulation = bool(agent_input_vars & appended_vars)
 
     max_loop_depth = _max_loop_depth(tree)
 
@@ -349,9 +371,17 @@ def _merge_evaluation(archive: List[dict], archive_path: str) -> List[dict]:
     return archive
 
 
+_SKIP_DIR_PREFIXES = ("_void", "_superseded", "_worker_free", "_analysis", "_probes", "_slurm", "_pace", "crosseval")
+
+
+def _skip_subdir(name: str) -> bool:
+    return any(name.startswith(prefix) for prefix in _SKIP_DIR_PREFIXES)
+
+
 def iter_cell_archives(results_root: str) -> Iterator[tuple]:
     """Yield ``(cell_id, archive)`` for every ``*_run_archive.json`` found."""
-    for dirpath, _dirnames, filenames in os.walk(results_root):
+    for dirpath, dirnames, filenames in os.walk(results_root):
+        dirnames[:] = sorted(d for d in dirnames if not _skip_subdir(d))
         for filename in sorted(filenames):
             if not filename.endswith("_run_archive.json"):
                 continue
@@ -366,16 +396,25 @@ def load_abandoned(results_root: str) -> List[dict]:
     """Abandoned generations, which the search loop now persists.
 
     These matter for attribution: search moves away from poor designs, so the
-    archive under-samples exactly the region the analysis needs.
+    archive under-samples exactly the region the analysis needs. Deduplicates
+    across resumed ``part*_abandoned_generations.json`` snapshots.
     """
     records: List[dict] = []
-    for dirpath, _dirnames, filenames in os.walk(results_root):
-        for filename in filenames:
+    seen = set()
+    for dirpath, dirnames, filenames in os.walk(results_root):
+        dirnames[:] = sorted(d for d in dirnames if not _skip_subdir(d))
+        for filename in sorted(filenames):
             if not filename.endswith("abandoned_generations.json"):
                 continue
+            cell_id = os.path.basename(dirpath)
             with open(os.path.join(dirpath, filename), "r") as handle:
                 for entry in json.load(handle):
-                    entry["cell_id"] = os.path.basename(dirpath)
+                    dedup_key = (cell_id, entry.get("design_id"), entry.get("generation"),
+                                 entry.get("attempt"), entry.get("t"))
+                    if dedup_key in seen:
+                        continue
+                    seen.add(dedup_key)
+                    entry["cell_id"] = cell_id
                     entry["abandoned"] = True
                     records.append(entry)
     return records

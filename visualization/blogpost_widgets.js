@@ -565,7 +565,7 @@
   }
 
   // ======================================================================================
-  // FIGURE 1: Campaign Forest Plot (All 35 Searches + Random Controls)
+  // FIGURE 1: Campaign Forest Plot (All 52 Designer Searches + 4 Random Controls)
   // ======================================================================================
   function mountFig1() {
     const root = document.getElementById("fig1-campaign-forest");
@@ -584,8 +584,8 @@
       segButtons(
         segRef,
         [
-          ["strongest", "vs Strongest Control (2/36 win)"],
-          ["sc", "vs Self-Consistency (20/36 win)"],
+          ["strongest", "vs Strongest Control (7/52 win)"],
+          ["sc", "vs Self-Consistency (31/52 win)"],
         ],
         mode,
         v => {
@@ -596,9 +596,10 @@
       segButtons(
         segArm,
         [
-          ["all", "All Campaigns"],
-          ["vllm", "Open-Weight (vLLM)"],
-          ["copilot", "Hosted (Copilot SDK)"],
+          ["all", "All (52)"],
+          ["vllm", "Open-Weight (22)"],
+          ["copilot", "Stock Hosted (14)"],
+          ["crossover", "Crossover Hard (16)"],
         ],
         filter,
         v => {
@@ -1320,6 +1321,372 @@
   }
 
   // ======================================================================================
+  // CROSSOVER FIGURE: Designer x Worker Crossover on Unsaturated Splits + Leaderboards
+  // ======================================================================================
+  function mountCrossover() {
+    const root = document.getElementById("fig-crossover-unsat");
+    if (!root || !DATA.xoverFig) return;
+    let tab = "interaction";
+    let refMode = "vsControl";
+    let lbTask = "mmlu";
+
+    const controls = root.querySelector(".viz-controls");
+    const segTab = el("div", null, "viz-seg");
+    const subControls = el("div", null, "viz-controls-sub");
+    controls.replaceChildren(segTab, subControls);
+    const bodyHost = root.querySelector(".viz-canvas");
+    const summaryEl = root.querySelector(".viz-summary");
+
+    function render() {
+      segButtons(
+        segTab,
+        [
+          ["interaction", "DROP-hard 2×2 Interaction & Effects"],
+          ["forest", "All 16 Crossover Searches (DROP-hard & ARC-hard v2)"],
+          ["fingerprint", "Designer vs Worker Fingerprint & Leaderboard Rank"],
+        ],
+        tab,
+        v => {
+          tab = v;
+          render();
+        }
+      );
+      subControls.replaceChildren();
+      bodyHost.replaceChildren();
+
+      const XO = DATA.xoverFig;
+
+      if (tab === "interaction") {
+        summaryEl.textContent =
+          "Clean 2×2 on unsaturated DROP-hard (Haiku/Sonnet designers × Luna/Sonnet workers, 300 test questions): upgrading the worker adds +8.2 F1 [+5.6, +11.0] (2.5× the +3.3 F1 designer effect), and the +4.7 F1 interaction shows a stronger designer pays off mainly on the stronger worker. Even Luna's best searched scaffold (72.7%) stays below 1-call Sonnet Format-CoT (76.2%).";
+
+        const splitWrap = el("div", null, "viz-split");
+        const leftDiv = el("div");
+        const rightDiv = el("div");
+        splitWrap.append(leftDiv, rightDiv);
+        bodyHost.appendChild(splitWrap);
+
+        // Left: 2x2 Interaction line + replicate scatter + Format-CoT reference bands
+        const { svg, width, height } = makeSvg(leftDiv, 300, 320);
+        const designers = ["luna", "haiku", "sonnet"];
+        const dLabels = { luna: "Luna designs", haiku: "Haiku designs", sonnet: "Sonnet designs" };
+        const dColors = { luna: "#d97706", haiku: "#2563eb", sonnet: "var(--viz-accent)" };
+        const x = d3.scalePoint().domain(designers).range([74, width - 118]).padding(0.28);
+        const y = d3.scaleLinear().domain([58, 86]).range([height - 38, 18]);
+
+        svg
+          .append("g")
+          .attr("class", "viz-grid")
+          .attr("transform", "translate(46,0)")
+          .call(
+            d3
+              .axisLeft(y)
+              .ticks(6)
+              .tickSize(-(width - 64))
+              .tickFormat("")
+          );
+        svg.append("g").attr("class", "viz-axis").attr("transform", "translate(46,0)").call(d3.axisLeft(y).ticks(6));
+        svg
+          .append("g")
+          .attr("class", "viz-axis")
+          .attr("transform", `translate(0,${height - 38})`)
+          .call(d3.axisBottom(x).tickFormat(d => dLabels[d]));
+
+        XO.bands.forEach(b => {
+          svg
+            .append("rect")
+            .attr("x", 46)
+            .attr("width", width - 64)
+            .attr("y", y(b.hi) - 1)
+            .attr("height", Math.max(3, y(b.lo) - y(b.hi) + 2))
+            .attr("fill", "var(--viz-ink-muted)")
+            .attr("opacity", 0.14);
+          svg
+            .append("text")
+            .attr("x", 52)
+            .attr("y", y(b.hi) - 4)
+            .attr("class", "viz-muted")
+            .text(`${b.label} 1-call Format-CoT (${fmt1(b.lo)}–${fmt1(b.hi)})`);
+        });
+
+        [
+          ["luna", "Luna worker", null],
+          ["sonnet", "Sonnet worker", "6 4"],
+        ].forEach(([w, wLabel, dash]) => {
+          const means = designers
+            .map(d => {
+              const matches = XO.dropPoints.filter(p => p.designer === d && p.worker === w);
+              return matches.length ? { d, v: d3.mean(matches, m => m.test) } : null;
+            })
+            .filter(Boolean);
+          svg
+            .append("path")
+            .datum(means)
+            .attr("fill", "none")
+            .attr("stroke", "var(--viz-ink-muted)")
+            .attr("stroke-width", 2)
+            .attr("stroke-dasharray", dash)
+            .attr(
+              "d",
+              d3
+                .line()
+                .x(m => x(m.d))
+                .y(m => y(m.v))
+            );
+          const last = means[means.length - 1];
+          if (last) {
+            svg
+              .append("text")
+              .attr("x", x(last.d) + 12)
+              .attr("y", y(last.v) + 4)
+              .attr("class", "viz-label")
+              .style("font-weight", 600)
+              .text(wLabel);
+          }
+          means.forEach(m => {
+            const g = svg.append("g").datum(m);
+            g.append("path")
+              .attr("transform", `translate(${x(m.d)},${y(m.v)})`)
+              .attr(
+                "d",
+                d3
+                  .symbol()
+                  .type(w === "sonnet" ? d3.symbolSquare : d3.symbolCircle)
+                  .size(125)()
+              )
+              .attr("fill", dColors[m.d])
+              .attr("stroke", "var(--viz-surface)")
+              .attr("stroke-width", 1.5);
+            bindTip(g, item => `${dLabels[item.d]} → ${wLabel}\nReplicate-mean test F1: ${pct(item.v)}`);
+          });
+        });
+
+        XO.dropPoints.forEach(p => {
+          const g = svg.append("g").datum(p);
+          const dx = p.rep === "a" ? -9 : 9;
+          g.append("path")
+            .attr("transform", `translate(${x(p.designer) + dx},${y(p.test)})`)
+            .attr(
+              "d",
+              d3
+                .symbol()
+                .type(p.worker === "sonnet" ? d3.symbolSquare : d3.symbolCircle)
+                .size(44)()
+            )
+            .attr("fill", dColors[p.designer])
+            .attr("opacity", 0.55);
+          bindTip(
+            g,
+            d =>
+              `${d.label} · rep ${d.rep}\n${d.selectedName} (gen ${d.gen})\nTest F1: ${pct(d.test)} · vs Format-CoT: ${ciStr(d.vsControl)}\nCost: ${d.credits} credits/q (${d.calls} calls/q)`
+          );
+        });
+
+        svg
+          .append("text")
+          .attr("transform", `translate(14,${(height - 20) / 2}) rotate(-90)`)
+          .attr("text-anchor", "middle")
+          .attr("class", "viz-muted")
+          .text("DROP-hard Test F1 (%)");
+
+        // Right: Main effects + pairwise contrasts forest plot
+        drawForest(rightDiv, XO.effectRows, {
+          domain: [-10, 14],
+          left: 156,
+          right: 132,
+          rowHeight: 24,
+          minWidth: 320,
+          axisLabel: "Effect / contrast on held-out test (points, 95% CI)",
+        });
+      } else if (tab === "forest") {
+        const refSeg = el("div", null, "viz-seg");
+        segButtons(
+          refSeg,
+          [
+            ["vsControl", "vs 1-Call Control (Format / Code CoT)"],
+            ["vsBestSeed", "vs Best Multi-Call Seed"],
+          ],
+          refMode,
+          v => {
+            refMode = v;
+            render();
+          }
+        );
+        subControls.appendChild(refSeg);
+
+        const rows = XO.forest[refMode];
+        const nonCtrl = rows.filter(r => r.style !== "control" && r.value);
+        const wins = nonCtrl.filter(r => isAbove(r.value)).length;
+        const losses = nonCtrl.filter(r => isBelow(r.value)).length;
+        summaryEl.textContent =
+          refMode === "vsControl"
+            ? `Against the strongest 1-call control on each unsaturated split (Format-CoT on DROP-hard; Format-Explicit Code CoT on ARC-hard v2): ${wins} of ${nonCtrl.length} searches win significantly (both Sonnet-for-Sonnet DROP-hard runs, Sonnet-for-Luna rep a, and all 6 ARC-hard v2 runs) and ${losses} lose.`
+            : `Against the best multi-call hand-designed seed (tested once per worker and shared via Amendment 3): ${wins} of ${nonCtrl.length} searches win significantly—all 8 Claude-designed DROP-hard runs plus Sonnet rep a (+8.5) and Luna rep a (+9.9) on ARC-hard v2.`;
+
+        drawForest(bodyHost, rows, {
+          domain: [-14, 30],
+          left: 175,
+          right: 145,
+          rowHeight: 22,
+          axisLabel: "Selected design minus reference on held-out test (points; DROP-hard in F1)",
+        });
+      } else {
+        const taskSeg = el("div", null, "viz-seg");
+        segButtons(
+          taskSeg,
+          [
+            ["mmlu", "Open Leaderboard: MMLU (ρ = +0.62)"],
+            ["mgsm", "Open Leaderboard: MGSM (ρ = +0.38)"],
+          ],
+          lbTask,
+          v => {
+            lbTask = v;
+            render();
+          }
+        );
+        subControls.appendChild(taskSeg);
+
+        summaryEl.textContent =
+          "Left: In the DROP-hard 2×2 crossover (120 designs, 8 runs), 98% of ModernBERT code nearest neighbors from other runs share the same designer vs 36% sharing the worker (43% chance), whereas behavioral error overlap flips to 100% same worker! Right: Artificial Analysis Intelligence Index rank vs open-panel rank.";
+
+        const splitWrap = el("div", null, "viz-split");
+        const leftDiv = el("div");
+        const rightDiv = el("div");
+        splitWrap.append(leftDiv, rightDiv);
+        bodyHost.appendChild(splitWrap);
+
+        // Left: Designer vs Worker 5-NN stacked bar across 8 layers
+        const dw = XO.designerWorker;
+        const { svg: svgL, width: wL } = makeSvg(leftDiv, 286, 310);
+        const lPad = 88;
+        const xL = d3.scaleLinear().domain([0, 1]).range([lPad, wL - 12]);
+        const segColors = {
+          both: "var(--viz-accent)",
+          designer: "#2563eb",
+          worker: "var(--viz-good)",
+          neither: "var(--viz-border-strong)",
+        };
+        svgL
+          .append("text")
+          .attr("x", lPad)
+          .attr("y", 15)
+          .attr("class", "viz-group-label")
+          .text("DROP-HARD 5-NN SHARE: DESIGNER VS WORKER");
+        dw.rows.forEach((r, i) => {
+          const yy = 26 + i * 27;
+          const g = svgL.append("g").datum(r);
+          g.append("text")
+            .attr("x", lPad - 7)
+            .attr("y", yy + 13)
+            .attr("text-anchor", "end")
+            .attr("class", "viz-label")
+            .style("font-weight", r.id === "behaviour" || r.id === "code" ? "700" : "400")
+            .text(r.short);
+          let cur = 0;
+          [
+            ["both", "Same designer & worker"],
+            ["designer", "Same designer, other worker"],
+            ["worker", "Other designer, same worker"],
+            ["neither", "Neither"],
+          ].forEach(([k]) => {
+            const sh = r.shares[k] || 0;
+            if (sh > 0) {
+              g.append("rect")
+                .attr("x", xL(cur))
+                .attr("y", yy + 2)
+                .attr("width", Math.max(0, xL(cur + sh) - xL(cur)))
+                .attr("height", 17)
+                .attr("fill", segColors[k])
+                .attr("opacity", k === "neither" ? 0.35 : 0.88);
+              if (sh >= 0.14) {
+                g.append("text")
+                  .attr("x", xL(cur + sh / 2))
+                  .attr("y", yy + 14)
+                  .attr("text-anchor", "middle")
+                  .attr("fill", k === "neither" ? "var(--viz-ink)" : "#fff")
+                  .attr("font-size", "9.5px")
+                  .attr("font-weight", "600")
+                  .text(`${Math.round(sh * 100)}%`);
+              }
+            }
+            cur += sh;
+          });
+          bindTip(
+            g,
+            d =>
+              `${d.short} (5 nearest designs from other runs)\nSame designer + worker: ${Math.round(d.shares.both * 100)}%\nSame designer, other worker: ${Math.round(d.shares.designer * 100)}%\nOther designer, same worker: ${Math.round(d.shares.worker * 100)}%\nNeither: ${Math.round(d.shares.neither * 100)}%`
+          );
+        });
+        svgL
+          .append("g")
+          .attr("class", "viz-axis")
+          .attr("transform", "translate(0,246)")
+          .call(d3.axisBottom(xL).ticks(5).tickFormat(d3.format(".0%")));
+        svgL
+          .append("text")
+          .attr("x", lPad)
+          .attr("y", 278)
+          .attr("class", "viz-muted")
+          .text("Crimson = Both · Blue = Same designer · Green = Same worker");
+
+        // Right: Leaderboard slopegraph
+        const lbRows = XO.leaderboard[lbTask];
+        const { svg: svgR, width: wR } = makeSvg(rightDiv, 286, 300);
+        const xl = 122;
+        const xr = wR - 122;
+        svgR.append("text").attr("x", xl).attr("y", 15).attr("text-anchor", "end").attr("class", "viz-muted").text("AAII Leaderboard");
+        svgR
+          .append("text")
+          .attr("x", xr)
+          .attr("y", 15)
+          .attr("class", "viz-muted")
+          .text(`${lbTask.toUpperCase()} Panel Rank`);
+        const yRank = r => 34 + (r - 1) * 28;
+        lbRows.forEach(item => {
+          const moved = item.panelRank - item.lbRank;
+          const col =
+            Math.abs(moved) <= 1 ? "var(--viz-ink-muted)" : moved > 0 ? "var(--viz-bad)" : "var(--viz-good)";
+          const g = svgR.append("g").datum(item);
+          g.append("line")
+            .attr("x1", xl + 7)
+            .attr("x2", xr - 7)
+            .attr("y1", yRank(item.lbRank))
+            .attr("y2", yRank(item.panelRank))
+            .attr("stroke", col)
+            .attr("stroke-width", 2);
+          g.append("circle").attr("cx", xl + 7).attr("cy", yRank(item.lbRank)).attr("r", 3.8).attr("fill", col);
+          g.append("circle").attr("cx", xr - 7).attr("cy", yRank(item.panelRank)).attr("r", 3.8).attr("fill", col);
+          g.append("text")
+            .attr("x", xl)
+            .attr("y", yRank(item.lbRank) + 4)
+            .attr("text-anchor", "end")
+            .attr("class", "viz-label")
+            .text(`${item.lbRank}. ${item.short}`);
+          g.append("text")
+            .attr("x", xr)
+            .attr("y", yRank(item.panelRank) + 4)
+            .attr("class", "viz-label")
+            .text(`${item.panelRank}. ${item.short} (${fmt1(item.test)}%)`);
+          bindTip(
+            g,
+            d =>
+              `${d.short}\nAAII Rank: #${d.lbRank} → ${lbTask.toUpperCase()} Panel Rank: #${d.panelRank}\nSelected Test: ${pct(d.test)} · Designs ≥ seed mean: ${d.share}%`
+          );
+        });
+        svgR
+          .append("text")
+          .attr("x", wR / 2)
+          .attr("y", 276)
+          .attr("text-anchor", "middle")
+          .attr("class", "viz-muted")
+          .text("Copilot AAII v5: Sonnet (56) > Haiku (43) > Luna (38); ARC-hard inverts Luna > Haiku");
+      }
+    }
+    render();
+    window.addEventListener("resize", render);
+  }
+
+  // ======================================================================================
   // FIGURE 6: Failure Anatomy & 8-View Design Space Explorer
   // ======================================================================================
   function mountFig6() {
@@ -1342,7 +1709,7 @@
         segMode,
         [
           ["failures", "Silent Failure Anatomy (Field Order & Broken Heatmap)"],
-          ["space", "Design Space Map & Cross-Task Fingerprints (1,090 Diagrams)"],
+          ["space", "Design Space Map & Cross-Task Fingerprints (1,356 Diagrams)"],
         ],
         mode,
         v => {
@@ -1486,6 +1853,9 @@
           arc: "#15803d",
           "copilot-haiku": "#b11f4b",
           "copilot-luna": "#0891b2",
+          "xover-drop-luna": "#e11d48",
+          "xover-drop-sonnet": "#9333ea",
+          "xover-arc-luna": "#059669",
           gpt35: "#64748b",
           seed: "#94a3b8",
         };
@@ -1585,7 +1955,7 @@
           .attr("x", lPad)
           .attr("y", 280)
           .attr("class", "viz-muted")
-          .text("Code↔Error Mantel ρ: ARC 0.68 · Haiku 0.70 · MMLU 0.29 · MGSM 0.25");
+          .text("Code↔Error Mantel ρ: ARC 0.68 · Haiku 0.70 · DROP-hard 0.28 · MMLU 0.29");
       }
     }
     render();
@@ -1598,6 +1968,7 @@
     mountFig3();
     mountFig4();
     mountFig5();
+    mountCrossover();
     mountFig6();
   }
 

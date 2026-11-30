@@ -38,21 +38,37 @@ DROP-hard findings:
   GPT-6 Luna designing for itself by 7 to 8 points. Luna's own designs were no better than
   random recombination of the seeds.
 * The stronger worker gained from the stronger designer. Claude Sonnet 5.5 designing for
-  itself reached 82.1 and 82.8% on test, 5.9 and 6.6 points above format-CoT with both
-  intervals above 0. This is the first time in the Copilot campaign that a searched design
-  clearly beat that one-call control. Claude Haiku 5.5 designing for Sonnet only matched
-  format-CoT (-0.4 and +1.5), 5.7 points [3.5, 7.9] below Sonnet's own designs.
+  itself reached 82.1 and 82.8% on test, 5.5 and 6.2 points above the pooled two-run
+  format-CoT control (76.6%; +5.9 and +6.6 against Run 1 alone), with both intervals
+  above 0. This is the first time in the Copilot campaign that a searched design clearly
+  beat that one-call control. Claude Haiku 5.5 designing for Sonnet only matched
+  format-CoT (-0.8 and +1.1 against pooled format-CoT), 5.7 points [3.5, 7.9] below
+  Sonnet's own designs.
 * In the 2 x 2 (designer Haiku or Sonnet, worker Luna or Sonnet) the designer effect is
   +3.3 points [+1.7, +5.0], and it sits on the stronger worker. The interaction (designer
-  effect on Sonnet minus that on Luna) is +4.7 [+1.7, +7.7].
-* Against the format control the picture is uneven. For Luna the outside designers'
-  selections are 2.6 to 4.8 points above format-CoT, and only one of the four intervals
-  (Sonnet, replicate a) excludes 0. For Sonnet's own designs both intervals do. On the
-  earlier, easier DROP split format-CoT was never beaten.
+  effect on Sonnet minus that on Luna) is +4.7 [+1.7, +7.7]. Important methodological
+  caveats: (a) under Amendment 2, replacing Haiku with GPT-6 Luna as the weaker worker
+  confounds worker tier with model family (OpenAI vs Anthropic) and with split-selection
+  bias (`DROP-hard v1` was filtered on failures of sibling OpenAI model GPT-5.6 Luna);
+  (b) only one frontier designer (Sonnet, same family as the Sonnet worker) was tested in
+  the 2 x 2; and (c) the bootstrap CIs resample test questions only, treating the n = 2
+  search replicates per cell as fixed and excluding run-to-run search variance.
+* Against the pooled two-run format control (69.5% Luna, 76.6% Sonnet), no search beat
+  format-CoT on GPT-6 Luna: the outside designers' selections are +1.1 to +3.3 points
+  above pooled format-CoT and all four 95% CIs include 0 (earlier single-run reporting
+  against Run 1's lower 68.0% put Sonnet rep a at +4.8 [+0.6, +9.0], which does not
+  survive pooling with Run 2's 70.9%). For Sonnet's own designs both intervals stay well
+  above 0 (+5.5 [+2.2, +8.6] and +6.2 [+3.1, +9.3]). On the earlier, easier DROP split
+  format-CoT was never beaten.
 * Cost: Claude Sonnet 5.5 as a designer cost 480 to 840 credits per search, against about
   10 for Haiku or Luna. On the Sonnet worker the selected designs cost 2.7 to 5.3 credits
-  per question, five to ten times Sonnet's format-CoT (0.54). The best design for Luna,
-  at 0.06 credits per question, scored below Sonnet's format-CoT (72.7% against 76.2%).
+  per question, five to ten times Sonnet's format-CoT (0.54). Caveat: Copilot billed a
+  hidden `claude-sonnet-5` pre-call alongside `claude-sonnet-5.5` on 71,394 of 89,264
+  Sonnet calls (100% of format-CoT, ~53% of Sonnet rep a, ~97% of Haiku rep a), inflating
+  affected calls by +63% to +81% (0.77–0.80 vs 0.44–0.47 cr/call), so reported Sonnet
+  spend and cost ratios include uneven platform double-billing. The best design for Luna,
+  at 0.06 credits per question, scored below Sonnet's format-CoT (72.7% against 76.6%
+  pooled).
 
 ARC-hard v2 findings:
 
@@ -136,22 +152,24 @@ Reference agents on the 300 test questions, run twice:
 The format-CoT re-run spread is 3.0 points for Luna and 0.8 for Sonnet.
 
 Searches (selected = best validation, earliest generation on ties; differences are paired
-bootstraps over the 300 questions):
+bootstraps over the 300 questions; vs format-CoT uses the pooled mean of both reference
+runs, 69.5% Luna and 76.6% Sonnet):
 
 | Designer | Worker | Rep | Selected design (gen) | Best val | Median val | Test | vs best seed [95% CI] | vs format-CoT [95% CI] | Calls/q | Credits/q |
 |----------|--------|-----|-----------------------|----------|------------|------|-----------------------|------------------------|---------|-----------|
-| Sonnet | Luna | a | Evidence-Grounded Verification with Answer Calibration Reconfirmed (12) | 77.2% | 73.5% | 72.7% | +9.8 [+6.2, +13.4] | +4.8 [+0.6, +9.0] | 4.0 | 0.063 |
-| Sonnet | Luna | b | Redundant Cross-Checked Calculator Verification (8) | 74.0% | 70.3% | 71.0% | +9.6 [+5.5, +13.7] | +3.0 [-0.7, +6.9] | 8.0 | 0.145 |
-| Haiku | Luna | a | Target-Guided Solves with Expression Evaluation and Adjudication (15) | 75.1% | 72.2% | 71.2% | +9.8 [+5.6, +14.0] | +3.3 [-0.4, +7.0] | 8.0 | 0.150 |
-| Haiku | Luna | b | Decomposed-Direct Dual Solve with Verified Operation Repair (15) | 67.4% | 62.3% | 70.5% | +8.3 [+5.1, +11.6] | +2.6 [-1.6, +6.6] | 5.0 | 0.115 |
-| Luna | Luna | a | Independent-First Quote Audit (9) | 61.4% | 58.1% | 61.8% | +0.4 [-2.7, +3.3] | -6.2 [-10.2, -2.2] | 2.0 | 0.028 |
-| Luna | Luna | b | Provenance-Gated Discrete Compiler (7) | 60.8% | 58.9% | 65.5% | +3.6 [-0.1, +7.1] | -2.5 [-6.6, +1.6] | 2.0 | 0.043 |
-| Haiku | Sonnet | a | Strategy-Diversified Three-Strategy Vote with Enumeration (14) | 78.3% | 74.8% | 75.8% | +7.5 [+4.1, +10.8] | -0.4 [-3.8, +2.9] | 5.0 | 3.856 |
-| Haiku | Sonnet | b | Adversarial Refutation Arbiter (2) | 76.0% | 72.8% | 77.7% | +9.4 [+6.1, +12.7] | +1.5 [-2.1, +4.9] | 5.0 | 4.100 |
-| Sonnet | Sonnet | a | Adaptive Disagreement-Triggered Tie-Breaker Reconciliation with Answer Normalization (4) | 82.1% | 80.0% | 82.1% | +13.7 [+10.4, +17.1] | +5.9 [+2.0, +9.6] | 4.3 | 2.729 |
-| Sonnet | Sonnet | b | Dual-Independent-Pipeline with Exemplar-Guided Reconciliation (9) | 83.3% | 80.2% | 82.8% | +14.4 [+11.0, +18.0] | +6.6 [+3.0, +10.2] | 6.0 | 5.262 |
+| Sonnet | Luna | a | Evidence-Grounded Verification with Answer Calibration Reconfirmed (12) | 77.2% | 73.5% | 72.7% | +9.8 [+6.2, +13.4] | +3.3 [-0.6, +7.2] | 4.0 | 0.063 |
+| Sonnet | Luna | b | Redundant Cross-Checked Calculator Verification (8) | 74.0% | 70.3% | 71.0% | +9.6 [+5.5, +13.7] | +1.6 [-1.9, +5.0] | 8.0 | 0.145 |
+| Haiku | Luna | a | Target-Guided Solves with Expression Evaluation and Adjudication (15) | 75.1% | 72.2% | 71.2% | +9.8 [+5.6, +14.0] | +1.8 [-1.6, +5.2] | 8.0 | 0.150 |
+| Haiku | Luna | b | Decomposed-Direct Dual Solve with Verified Operation Repair (15) | 67.4% | 62.3% | 70.5% | +8.3 [+5.1, +11.6] | +1.1 [-2.7, +4.8] | 5.0 | 0.115 |
+| Luna | Luna | a | Independent-First Quote Audit (9) | 61.4% | 58.1% | 61.8% | +0.4 [-2.7, +3.3] | -7.7 [-11.6, -3.9] | 2.0 | 0.028 |
+| Luna | Luna | b | Provenance-Gated Discrete Compiler (7) | 60.8% | 58.9% | 65.5% | +3.6 [-0.1, +7.1] | -4.0 [-7.8, -0.1] | 2.0 | 0.043 |
+| Haiku | Sonnet | a | Strategy-Diversified Three-Strategy Vote with Enumeration (14) | 78.3% | 74.8% | 75.8% | +7.5 [+4.1, +10.8] | -0.8 [-3.7, +2.0] | 5.0 | 3.856 |
+| Haiku | Sonnet | b | Adversarial Refutation Arbiter (2) | 76.0% | 72.8% | 77.7% | +9.4 [+6.1, +12.7] | +1.1 [-2.0, +4.0] | 5.0 | 4.100 |
+| Sonnet | Sonnet | a | Adaptive Disagreement-Triggered Tie-Breaker Reconciliation with Answer Normalization (4) | 82.1% | 80.0% | 82.1% | +13.7 [+10.4, +17.1] | +5.5 [+2.2, +8.6] | 4.3 | 2.729 |
+| Sonnet | Sonnet | b | Dual-Independent-Pipeline with Exemplar-Guided Reconciliation (9) | 83.3% | 80.2% | 82.8% | +14.4 [+11.0, +18.0] | +6.2 [+3.1, +9.3] | 6.0 | 5.262 |
 
-Designers compared on the same worker (selected designs on test):
+Designers compared on the same worker (selected designs on test; CIs resample questions
+only and treat the two realized search replicates as fixed):
 
 | Worker | Contrast | a | b | Mean of a and b |
 |--------|----------|---|---|-----------------|
@@ -170,8 +188,9 @@ Crossover, replicates averaged:
 
 Random recombination of the seeds (no designer, Luna worker, 15 designs) found 2 designs
 above the best seed on validation. Its selected design scored 61.6% on test, +0.2 against
-the best seed and -6.4 against format-CoT. Every Sonnet- or Haiku-designed search beat it,
-by 8.9 to 11.1 points; Luna's own searches by +0.2 and +3.9.
+the best seed and -7.8 [-12.0, -3.8] against pooled format-CoT. Every Sonnet- or
+Haiku-designed search beat it, by 8.9 to 11.1 points; Luna's own searches by +0.2 and
++3.9.
 
 What the designs are:
 
@@ -203,17 +222,18 @@ Self-Refine 82.4%, Quality-Diversity 79.6%, Self-Consistency 78.9%, LLM Debate 7
 CoT 72.5%.
 
 Searches, all with the GPT-6 Luna worker (selected = best validation, earliest generation
-on ties; differences are paired bootstraps over the 142 task runs). "Best tested" is the
-highest test score among the five designs each search sent to test:
+on ties; differences are task-clustered paired bootstraps over the 71 tasks, averaging
+each task's two passes first; vs control uses the pooled mean of both reference runs).
+"Best tested" is the highest test score among the five designs each search sent to test:
 
 | Designer | Rep | Selected design (gen) | Best val | Median val | Test | vs best seed [95% CI] | vs control [95% CI] | Calls/run | Credits/run | Best tested |
 |----------|-----|-----------------------|----------|------------|------|-----------------------|---------------------|-----------|-------------|-------------|
-| Sonnet | a | Leave-One-Out Validated Cross-Pollination Consensus (3) | 95.0% | 91.7% | 90.8% | +8.5 [+2.8, +14.8] | +19.0 [+11.3, +27.5] | 8.0 | 1.54 | 90.8% |
-| Sonnet | b | Pattern-Hint Verification-Driven Cross-Pollinated Refinement (10) | 93.3% | 88.3% | 86.6% | +4.2 [+0.0, +9.2] | +14.8 [+7.7, +22.5] | 6.1 | 1.13 | 87.3% |
-| Haiku | a | Leave-One-Out Induction with Consensus Voting (5) | 91.7% | 81.7% | 83.8% | +1.4 [-3.5, +6.3] | +12.0 [+4.2, +19.7] | 9.1 | 1.03 | 86.6% |
-| Haiku | b | Max-Score Vote With Two-Step Repair (8) | 91.7% | 85.0% | 84.5% | +2.1 [-1.4, +6.3] | +12.7 [+6.3, +19.7] | 3.2 | 0.57 | 85.9% |
-| Luna | a | Dihedral-Frame Equivariant Synthesis (9) | 95.0% | 86.7% | 92.3% | +9.9 [+4.2, +16.2] | +20.4 [+12.0, +28.9] | 9.0 | 1.55 | 92.3% |
-| Luna | b | Differential Rule Compiler (10) | 91.7% | 85.0% | 83.1% | +0.7 [-4.9, +6.3] | +11.3 [+4.9, +18.3] | 4.3 | 0.61 | 90.1% |
+| Sonnet | a | Leave-One-Out Validated Cross-Pollination Consensus (3) | 95.0% | 91.7% | 90.8% | +8.5 [+2.8, +14.8] | +19.0 [+12.3, +26.4] | 8.0 | 1.54 | 90.8% |
+| Sonnet | b | Pattern-Hint Verification-Driven Cross-Pollinated Refinement (10) | 93.3% | 88.3% | 86.6% | +4.2 [+0.0, +9.2] | +14.8 [+8.8, +21.1] | 6.1 | 1.13 | 87.3% |
+| Haiku | a | Leave-One-Out Induction with Consensus Voting (5) | 91.7% | 81.7% | 83.8% | +1.4 [-3.5, +6.3] | +12.0 [+5.6, +18.7] | 9.1 | 1.03 | 86.6% |
+| Haiku | b | Max-Score Vote With Two-Step Repair (8) | 91.7% | 85.0% | 84.5% | +2.1 [-1.4, +6.3] | +12.7 [+7.4, +18.3] | 3.2 | 0.57 | 85.9% |
+| Luna | a | Dihedral-Frame Equivariant Synthesis (9) | 95.0% | 86.7% | 92.3% | +9.9 [+4.2, +16.2] | +20.4 [+13.4, +28.2] | 9.0 | 1.55 | 92.3% |
+| Luna | b | Differential Rule Compiler (10) | 91.7% | 85.0% | 83.1% | +0.7 [-4.9, +6.3] | +11.3 [+5.6, +17.3] | 4.3 | 0.61 | 90.1% |
 
 Designers compared on the same worker (selected designs on test):
 
@@ -300,10 +320,24 @@ accuracy above therefore comes from programs the worker wrote.
   per call and some calls hung). See plan Amendments 1 and 2.
 * Seed test results are shared within a worker (Amendment 3). Searches that had started
   testing kept their own; the others carry entries marked `seed_shared_from`.
-* Claude Sonnet 5.5 requests carrying the ADAS worker prompt make two billed model calls
-  (a `claude-sonnet-5` call ending in the content filter, then `claude-sonnet-5.5`).
+* Claude Sonnet 5.5 requests carrying the ADAS worker prompt frequently made two billed
+  model calls (a `claude-sonnet-5` pre-call, then `claude-sonnet-5.5`) on 71,394 of
+  89,264 Sonnet calls, inflating affected calls by +63% to +81% (0.77–0.80 vs 0.44–0.47
+  credits/call) unevenly across cells (100% of format-CoT, ~53% of Sonnet rep a, ~97% of
+  Haiku rep a). Reported Sonnet credits and cost ratios therefore include this platform
+  double-billing overhead.
+* Temperature is ignored by the Copilot SDK (`copilot_gateway.py` accepts, logs, and
+  discards `temperature`). Multi-sample seeds (Self-Consistency, Quality-Diversity) and
+  designs specifying diverse or zero temperatures all ran at each provider's fixed
+  default temperature.
 * On 2026-11-25 the Copilot service failed every call for about three hours, then
   answered some Sonnet requests with "400 The requested model is not supported". The
   affected cells resumed from their archives; a design evaluation in progress was rerun.
-* The splits are new, and DROP-hard is filtered by a held-out model's failures. Scores are
-  comparable within this study only.
+* The splits are new, and DROP-hard is filtered by a held-out model's failures (OpenAI
+  `gpt-5.6-luna`). Because Amendment 2 then paired sibling OpenAI `gpt-6-luna` against
+  Anthropic `claude-sonnet-5.5`, the 2 x 2 worker effect confounds capability tier with
+  model family and split-selection bias. Additionally, all bootstrap intervals resample
+  questions/tasks only (treating the n = 2 search replicates as fixed), and six of eleven
+  DROP-hard search cells (including both Sonnet self-design runs) could not complete
+  `worker_free_check` due to content-exclusion on the split file. Scores are comparable
+  within this study only; see `experimental_plan_rerun_copilot.md` for follow-up controls.

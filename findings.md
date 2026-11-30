@@ -605,10 +605,19 @@ CoT-SC 19.2%, QD 20.9% (best).
    one task is 5 points.
 
 Caveats:
-- One run per designer.
+- One run per designer (n = 1; run-to-run search variance is not captured by the
+  question/task bootstrap intervals).
 - Public ARC training tasks (possible memorisation, by the worker and by the
   designer's DSL).
 - 60 test tasks, so confidence intervals are wide.
 - Qwen3.5-35B-A3B's gain comes at about 11× Self-Refine's worker calls.
   Spending was not penalised (as in ADAS), so cost-matched comparisons are
   still open.
+- Audit note (2026-11-30): four harness/analysis bugs discovered during post-study
+  auditing (`extract_features.py` over-tagging `critic_loop`, `contamination.py`
+  substring false positives, `designer_signature.hallucinated_apis` AST mismatch, and
+  unlogged `question_idx` in `call_log.jsonl`) have been fixed in code. None alters
+  the test-accuracy numbers in the tables above, which come directly from
+  `*_run_archive_evaluate.json`. See `experimental_plan_rerun_vllm.md` for follow-up
+  vLLM runs (native-reasoning searches, stock-format controls, multi-replicate runs,
+  and cost-penalised search).

@@ -24,7 +24,9 @@
 # reconciled from every ledger on 2026-11-03, plus the 12,000-credit ARC tranche.
 # Raised for the designer x worker crossover (experimental_plan_copilot_crossover.md):
 # 13,537 reconciled from every ledger on 2026-11-24, plus its 200,000-credit budget.
-global_max_credits: 213537
+# Uncapped on 2026-11-30 for the follow-up & rerun campaign (experimental_plan_rerun_copilot.md):
+# no credit limit.
+global_max_credits: null
 
 selection:
   # Filled 2026-10-29 by experiments/local/screen_report.py, mechanically: only the three
@@ -287,6 +289,38 @@ stage_defaults:
   cpx_dtest: {<<: *cpx_drophard, n_generation: 0, max_credits: 1500}
   cpx_atest: {<<: *cpx_archard, n_generation: 0, max_credits: 4000}
 
+  # Follow-up & rerun campaign (experimental_plan_rerun_copilot.md). Uncapped credits
+  # (max_credits: null, global_max_credits: null).
+  cpr_c1_arc: {<<: *cpx_archard, n_generation: 0, max_credits: null}
+  cpr_c3_drophard: {<<: *cpx_drophard, n_generation: 0, max_credits: null}
+  cpr_c3_stockdrop: {domain: drop, valid_size: 128, test_size: 300, n_repreat: 1, n_generation: 0,
+                     max_calls_per_minute: 0, pace_rates: *cpx_pace, pace_weights: *cpx_weights,
+                     sandbox_timeout: 14400, max_credits: null}
+  cpr_c4_ref_pool: {<<: *cpx_drophard,
+                    data_filename: experiments/results_copilot/_xover_splits/drop_pool_v1.jsonl.gz,
+                    seed_cache_tag: null, valid_size: 0, test_size: 7772, n_repreat: 2,
+                    n_generation: 0, max_workers: 64, max_concurrency: 64, max_credits: null}
+  # Experiment C4: unconfounded DROP-hard v2 balanced crossover (n=4 replicates, uncapped credits).
+  cpr_c4_drophard2: &cpr_c4_drophard2
+    domain: drop
+    data_filename: dataset/drop_hard/drop_hard_v2.jsonl.gz
+    seed_cache_tag: drophard2-8b797e25-v2
+    baseline_cell_prefix: cpr_c4_baseline_cot
+    valid_size: 128
+    test_size: 300
+    n_repreat: 1
+    max_calls_per_minute: 0
+    pace_rates: *cpx_pace
+    pace_weights: *cpx_weights
+    sandbox_timeout: 14400
+    max_credits: null
+  cpr_c4_dseeds: {<<: *cpr_c4_drophard2, n_generation: 0, test_size: 0}
+  cpr_c4_dbaseline: {<<: *cpr_c4_drophard2, n_generation: 0, test_size: 0, n_repreat: 5}
+  cpr_c4_dvalctrl: {<<: *cpr_c4_drophard2, n_generation: 0, valid_size: 0, test_size: 128, n_repreat: 5}
+  cpr_c4_dtest: {<<: *cpr_c4_drophard2, n_generation: 0}
+  cpr_c4_dsearch: {<<: *cpr_c4_drophard2, n_generation: 15, max_attempts: 45, debug_max: 3,
+                   require_seed_cache: true, test_top_k: 5}
+
 # Each list-valued field expands into one cell per combination.
 matrices:
   - {id: "cp1_bare_{domain}_{worker}", stage: cp1_bare, condition: bare_model, meta: null,
@@ -351,6 +385,27 @@ matrices:
   - {id: "cpx_a_{meta}_for_claude-sonnet-5.5_b", stage: cpx_asearch, group: xover_search_b,
      meta: [claude-haiku-5.5, claude-sonnet-5.5], worker: claude-sonnet-5.5, max_credits: 40000, enabled: false,
      after: "cpx_baseline_cot_archard_claude-sonnet-5.5,cpx_aseeds_archard_claude-sonnet-5.5"}
+
+  # Experiment C4 (DROP-hard v2 balanced crossover, n=4 replicates, uncapped credits).
+  # Prep: validation seeds, 5-pass CoT baseline, and 3x test references per worker.
+  - {id: "cpr_c4_dseeds_{worker}", stage: cpr_c4_dseeds, group: rerun_c4_prep, condition: seed_eval,
+     meta: null, worker: [gpt-6-luna, gpt-6.1-sol, claude-sonnet-5.5]}
+  - {id: "cpr_c4_baseline_cot_{worker}", stage: cpr_c4_dbaseline, group: rerun_c4_prep, condition: solo_cot,
+     meta: null, worker: [gpt-6-luna, gpt-6.1-sol, claude-sonnet-5.5]}
+  # Searches (OpenAI workers first: within-family + cross-family, zero double-billing).
+  - {id: "cpr_c4_d_{meta}_for_gpt-6-luna_{seed}", stage: cpr_c4_dsearch, group: rerun_c4_search_openai,
+     meta: [gpt-6-luna, gpt-6.1-sol, claude-haiku-5.5, claude-sonnet-5.5], worker: gpt-6-luna,
+     seed: [a, b, c, d],
+     after: "cpr_c4_baseline_cot_gpt-6-luna,cpr_c4_dseeds_gpt-6-luna,cpr_c4_dseedtest_gpt-6-luna"}
+  - {id: "cpr_c4_d_{meta}_for_gpt-6.1-sol_{seed}", stage: cpr_c4_dsearch, group: rerun_c4_search_openai,
+     meta: [gpt-6-luna, gpt-6.1-sol, claude-haiku-5.5, claude-sonnet-5.5], worker: gpt-6.1-sol,
+     seed: [a, b, c, d],
+     after: "cpr_c4_baseline_cot_gpt-6.1-sol,cpr_c4_dseeds_gpt-6.1-sol,cpr_c4_dseedtest_gpt-6.1-sol"}
+  # Searches (Claude Sonnet 5.5 worker: cross-family frontier worker, double-billing tracked separately).
+  - {id: "cpr_c4_d_{meta}_for_claude-sonnet-5.5_{seed}", stage: cpr_c4_dsearch, group: rerun_c4_search_sonnet,
+     meta: [gpt-6-luna, gpt-6.1-sol, claude-haiku-5.5, claude-sonnet-5.5], worker: claude-sonnet-5.5,
+     seed: [a, b, c, d],
+     after: "cpr_c4_baseline_cot_claude-sonnet-5.5,cpr_c4_dseeds_claude-sonnet-5.5,cpr_c4_dseedtest_claude-sonnet-5.5"}
 
 cells:
   # Phase 0: two generations end to end, Claude Haiku 5.5 as designer and worker.
@@ -668,3 +723,73 @@ cells:
      meta: null, worker: gpt-6-luna, max_workers: 128, max_concurrency: 128, max_credits: 2000,
      test_agents: {seeds: [Chain-of-Thought, Self-Consistency with Chain-of-Thought, Self-Refine (Reflexion),
                            LLM Debate, Quality-Diversity]}}
+
+  # ---------------------------------------------------------------------------------
+  # Follow-up & rerun Copilot campaign (experimental_plan_rerun_copilot.md).
+  # ---------------------------------------------------------------------------------
+
+  # Experiment C1: ARC-hard v2 non-inverting dihedral control (3 frozen variants, 71 tasks x 2 passes).
+  # Archive written by `python experiments/local/rerun_copilot.py c1-prepare`.
+  - {id: cpr_c1_arc_dihedral_gpt-6-luna, stage: cpr_c1_arc, group: rerun_c1, condition: test_archive,
+     meta: null, worker: gpt-6-luna}
+
+  # Experiment C3: Post-bugfix re-evaluation of the two cells hit by swallowed worker format/422 errors.
+  # Archives written by `python experiments/local/rerun_copilot.py c3-prepare`.
+  - {id: cpr_c3_cpx_d_claude-haiku-5.5_for_claude-sonnet-5.5_a, stage: cpr_c3_drophard, group: rerun_c3,
+     condition: test_archive, meta: null, worker: claude-sonnet-5.5}
+  - {id: cpr_c3_cpl_seq_claude-haiku-5.5_drop_gpt-6-luna_a, stage: cpr_c3_stockdrop, group: rerun_c3,
+     condition: test_archive, meta: null, worker: gpt-6-luna}
+
+  # Experiment C4 split construction: held-out Anthropic reference (Claude Haiku 4.5) on drop_pool_v1 (2 passes).
+  - {id: cpr_c4_ref_drop_pool_claude-haiku-4.5, stage: cpr_c4_ref_pool, group: rerun_c4_split,
+     condition: test_archive, meta: null, worker: claude-haiku-4.5,
+     test_agents: {agents: [*format_cot_agent]}}
+
+  # Experiment C4: validation Format-CoT controls, shared seed tests, 3x test references, and random controls.
+  - {id: cpr_c4_dvalctrl_gpt-6-luna, stage: cpr_c4_dvalctrl, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: {agents: [*format_cot_agent]}}
+  - {id: cpr_c4_dvalctrl_gpt-6.1-sol, stage: cpr_c4_dvalctrl, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: gpt-6.1-sol, test_agents: {agents: [*format_cot_agent]}}
+  - {id: cpr_c4_dvalctrl_claude-sonnet-5.5, stage: cpr_c4_dvalctrl, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, test_agents: {agents: [*format_cot_agent]}}
+
+  - {id: cpr_c4_dseedtest_gpt-6-luna, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: gpt-6-luna, max_workers: 128, max_concurrency: 128,
+     test_agents: &drop_all_seeds {seeds: [Chain-of-Thought, Self-Consistency with Chain-of-Thought,
+                                           Self-Refine (Reflexion), LLM Debate, Step-back Abstraction,
+                                           Quality-Diversity, Dynamic Assignment of Roles]}}
+  - {id: cpr_c4_dseedtest_gpt-6.1-sol, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: gpt-6.1-sol, max_workers: 128, max_concurrency: 128, test_agents: *drop_all_seeds}
+  - {id: cpr_c4_dseedtest_claude-sonnet-5.5, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, max_workers: 128, max_concurrency: 128, test_agents: *drop_all_seeds}
+
+  # 3x test references per worker (CoT + Format-CoT on 300 test questions), pooled in c4-report.
+  - {id: cpr_c4_dref_gpt-6-luna_r1, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: *cot_and_format_control}
+  - {id: cpr_c4_dref_gpt-6-luna_r2, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: *cot_and_format_control}
+  - {id: cpr_c4_dref_gpt-6-luna_r3, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: gpt-6-luna, test_agents: *cot_and_format_control}
+  - {id: cpr_c4_dref_gpt-6.1-sol_r1, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: gpt-6.1-sol, test_agents: *cot_and_format_control}
+  - {id: cpr_c4_dref_gpt-6.1-sol_r2, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: gpt-6.1-sol, test_agents: *cot_and_format_control}
+  - {id: cpr_c4_dref_gpt-6.1-sol_r3, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: gpt-6.1-sol, test_agents: *cot_and_format_control}
+  - {id: cpr_c4_dref_claude-sonnet-5.5_r1, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, test_agents: *cot_and_format_control}
+  - {id: cpr_c4_dref_claude-sonnet-5.5_r2, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, test_agents: *cot_and_format_control}
+  - {id: cpr_c4_dref_claude-sonnet-5.5_r3, stage: cpr_c4_dtest, group: rerun_c4_prep, condition: test_archive,
+     meta: null, worker: claude-sonnet-5.5, test_agents: *cot_and_format_control}
+
+  # Random recombination controls (15 designs, lean test top-5, shared seeds).
+  - {id: cpr_c4_drandom_gpt-6-luna, stage: cpr_c4_dsearch, group: rerun_c4_search_openai,
+     condition: random_recombination, meta: null, worker: gpt-6-luna,
+     after: "cpr_c4_dseeds_gpt-6-luna,cpr_c4_dseedtest_gpt-6-luna"}
+  - {id: cpr_c4_drandom_gpt-6.1-sol, stage: cpr_c4_dsearch, group: rerun_c4_search_openai,
+     condition: random_recombination, meta: null, worker: gpt-6.1-sol,
+     after: "cpr_c4_dseeds_gpt-6.1-sol,cpr_c4_dseedtest_gpt-6.1-sol"}
+  - {id: cpr_c4_drandom_claude-sonnet-5.5, stage: cpr_c4_dsearch, group: rerun_c4_search_sonnet,
+     condition: random_recombination, meta: null, worker: claude-sonnet-5.5,
+     after: "cpr_c4_dseeds_claude-sonnet-5.5,cpr_c4_dseedtest_claude-sonnet-5.5"}

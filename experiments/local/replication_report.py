@@ -50,9 +50,16 @@ class Cell:
     def __init__(self, root: str, cell_id: str) -> None:
         self.id = cell_id
         directory = os.path.join(root, cell_id)
+        import glob
         self.archive = self._load(os.path.join(directory, f"{cell_id}_run_archive.json")) or []
         self.evaluated = self._load(os.path.join(directory, f"{cell_id}_run_archive_evaluate.json")) or []
-        self.budget = self._load(os.path.join(directory, cell_id, "budget_summary.json")) or {}
+        budgets = [self._load(p) for p in sorted(glob.glob(os.path.join(directory, cell_id, "*budget_summary.json")))]
+        budgets = [b for b in budgets if isinstance(b, dict)]
+        if budgets:
+            self.budget = dict(budgets[-1])
+            self.budget["attempts"] = sum(b.get("attempts", 0) for b in budgets)
+        else:
+            self.budget = {}
         self.done = os.path.exists(os.path.join(directory, ".cell_done.json"))
         self.ledger = []
         ledger_path = os.path.join(directory, "copilot_ledger.jsonl")
@@ -101,6 +108,18 @@ class Cell:
     def resource(self, index: int) -> dict:
         entry = self.evaluated[index] if index < len(self.evaluated) else {}
         return entry.get("resource") or self.archive[index].get("resource") or {}
+
+    def test_resource_per_question(self, index: int) -> dict:
+        """Per-question test calls and credits, falling back to validation resource if absent."""
+        entry = self.evaluated[index] if index < len(self.evaluated) else {}
+        tres = entry.get("test_resource") or {}
+        n_test = len(entry.get("test_per_question") or [])
+        if tres and n_test:
+            return {
+                "calls_per_question": tres["n_calls"] / n_test if "n_calls" in tres else None,
+                "credits_per_question": tres["credits"] / n_test if "credits" in tres else None,
+            }
+        return self.resource(index)
 
     def credits(self) -> float:
         return sum(float(e.get("credits_charged") or 0.0) for e in self.ledger)
@@ -164,7 +183,7 @@ def summarize_search(cell: Cell, format_ref: Optional[np.ndarray]) -> dict:
     vec = cell.test_vector(index=index)
     if vec is None:
         return out
-    res = cell.resource(index)
+    res = cell.test_resource_per_question(index)
     out.update(selected_test=mean(vec), calls_per_question=res.get("calls_per_question"),
                credits_per_question=res.get("credits_per_question"),
                vs_sc=delta(vec, cell.test_vector(name=SC)), vs_cot=delta(vec, cell.test_vector(name=COT)),

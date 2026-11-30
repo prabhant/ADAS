@@ -69,8 +69,22 @@ def hallucinated_apis(code: str, api: Optional[dict] = None) -> Dict[str, list]:
                 "constructor_args": [], "unknown_imports": [], "total": 0,
                 "parse_error": True}
 
-    record = extract_features(code)
-    agent_names = set(record["agent_names"])
+    # Extract uncanonicalized agent variable names directly from the raw AST;
+    # extract_features() returns canonicalized names (v0, v1, ...) which never match raw code.
+    agent_names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            val = node.value
+            is_agent = (
+                (isinstance(val, ast.Call) and isinstance(val.func, ast.Name) and val.func.id == "LLMAgentBase")
+                or (isinstance(val, (ast.ListComp, ast.GeneratorExp, ast.SetComp))
+                    and isinstance(val.elt, ast.Call)
+                    and isinstance(val.elt.func, ast.Name) and val.elt.func.id == "LLMAgentBase")
+            )
+            if is_agent:
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        agent_names.add(target.id)
 
     bad_self: List[str] = []
     bad_agent: List[str] = []

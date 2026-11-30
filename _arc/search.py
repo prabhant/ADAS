@@ -16,6 +16,7 @@ from collections import namedtuple
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
+import openai
 from tqdm import tqdm
 
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -65,6 +66,7 @@ _ENTRY_MODULE = __name__ if __name__ != "__main__" else os.path.splitext(os.path
 # writes them. They are distinct vLLM servers on distinct ports.
 WORKER_CLIENT = None
 META_CLIENT = None
+META_SCHEMA = AGENT_DESIGN_SCHEMA
 
 
 def configure_clients(worker=None, meta=None):
@@ -117,7 +119,7 @@ def get_json_response_from_gpt_reflect(
     """Meta-role call."""
     if META_CLIENT is None:
         raise RuntimeError("meta client is not configured")
-    return META_CLIENT.chat_json(msg_list, temperature=temperature, schema=AGENT_DESIGN_SCHEMA)
+    return META_CLIENT.chat_json(msg_list, temperature=temperature, schema=META_SCHEMA)
 
 
 class DisabledWorker:
@@ -241,39 +243,44 @@ class LLMAgentBase():
         # (analysis Layer 2) reconstructible after the fact.
         input_authors = [i.author for i in input_infos if isinstance(i, Info)]
         input_names = [i.name for i in input_infos if isinstance(i, Info)]
+        q_idx = getattr(_CALL_TRACKER.local, "index", None) if _CALL_TRACKER is not None else None
         call_error = None
+        response_json = {}
         try:
-            response_json = {}
             response_json = get_json_response_from_gpt(prompt, self.model, system_prompt, self.temperature)
-            assert len(response_json) == len(self.output_fields), "not returning enough fields"
+            if not isinstance(response_json, dict) or not all(k in response_json for k in self.output_fields):
+                raise AssertionError("not returning all requested fields")
         except Exception as e:
             call_error = f"{type(e).__name__}: {e}"
+            if isinstance(e, (openai.UnprocessableEntityError, openai.AuthenticationError, openai.PermissionDeniedError)):
+                get_instrumentation().log_call(
+                    agent_name=self.agent_name, agent_id=self.id, role=self.role,
+                    output_fields=self.output_fields, iteration_idx=iteration_idx,
+                    input_authors=input_authors, input_names=input_names,
+                    question_idx=q_idx, temperature=self.temperature, error=call_error,
+                )
+                raise
             if "maximum context length" in str(e) and SEARCHING_MODE:
                 get_instrumentation().log_call(
                     agent_name=self.agent_name, agent_id=self.id, role=self.role,
                     output_fields=self.output_fields, iteration_idx=iteration_idx,
                     input_authors=input_authors, input_names=input_names,
-                    temperature=self.temperature, error=call_error,
+                    question_idx=q_idx, temperature=self.temperature, error=call_error,
                 )
                 raise AssertionError("The context is too long. Please try to design the agent to have shorter context.")
-            # try to fill in the missing field
-            for key in self.output_fields:
-                if not key in response_json and len(response_json) < len(self.output_fields):
-                    response_json[key] = ''
-            for key in copy.deepcopy(list(response_json.keys())):
-                if len(response_json) > len(self.output_fields) and not key in self.output_fields:
-                    del response_json[key]
+            if not isinstance(response_json, dict):
+                response_json = {}
         get_instrumentation().log_call(
             agent_name=self.agent_name, agent_id=self.id, role=self.role,
             output_fields=self.output_fields, iteration_idx=iteration_idx,
             input_authors=input_authors, input_names=input_names,
-            temperature=self.temperature, error=call_error,
+            question_idx=q_idx, temperature=self.temperature, error=call_error,
         )
-        output_infos = []
-        for key, value in response_json.items():
-            info = Info(key, self.__repr__(), _as_text(value), iteration_idx)
-            output_infos.append(info)
-        return output_infos
+        # Always return fields in self.output_fields order so reversed JSON keys never swap outputs.
+        return [
+            Info(key, self.__repr__(), _as_text(response_json.get(key, '')), iteration_idx)
+            for key in self.output_fields
+        ]
 
     def __repr__(self):
         return f"{self.agent_name} {self.id}"
@@ -923,7 +930,7 @@ def evaluate(args):
     instrumentation = get_instrumentation()
     instrumentation.set_context(phase="test")
     file_path = os.path.join(args.save_dir, f"{args.expr_name}_run_archive.json")
-    eval_file_path = str(os.path.join(args.save_dir, f"{args.expr_name}_run_archive.json")).strip(".json") + "_evaluate.json"
+    eval_file_path = file_path.removesuffix(".json") + "_evaluate.json"
     if not os.path.exists(file_path):
         # Otherwise a search that produced nothing ends in a bare FileNotFoundError
         # here, hiding whatever actually went wrong upstream.
@@ -1278,10 +1285,12 @@ def evaluate_forward_fn(args, forward_str):
     if forbidden:
         raise AssertionError(f"The agent code uses '{forbidden.group(0)}', which reaches evaluation "
                              f"internals. Agents may use only taskInfo, the examples and the worker.")
-    # dynamically define forward()
+    # dynamically define forward() under the label-read guard so top-level code cannot read datasets.
     # modified from https://github.com/luchris429/DiscoPOP/blob/main/scripts/launch_evo.py
+    label_roots = _label_roots(args)
     namespace = {}
-    exec(forward_str, globals(), namespace)
+    with _deny_label_reads(label_roots):
+        exec(forward_str, globals(), namespace)
     names = list(namespace.keys())
     if len(names) != 1:
         raise AssertionError(f"{len(names)} things in namespace. Please only provide 1")
@@ -1429,6 +1438,9 @@ def build_parser():
     parser.add_argument('--blind_meta', dest='informed_meta', action='store_false')
     parser.add_argument('--worker_cot_accuracy', type=float, default=None,
                         help="Measured solo-CoT accuracy of the worker, shown to an informed meta agent.")
+    parser.add_argument('--stock_meta_format', action='store_true', default=False,
+                        help="Designer replies in json_object mode, as in stock ADAS, so its reflexion "
+                             "and debug turns may carry 'reflection' and 'debug_thought' as the prompts ask.")
 
     # --- sandbox ---
     parser.add_argument('--no_sandbox', action='store_true', default=False)
@@ -1482,6 +1494,9 @@ if __name__ == "__main__":
         args.target_generations = args.n_generation
     if args.seeds_only:
         args.search_only = True
+    if args.stock_meta_format:
+        META_SCHEMA = None
+        print("designer replies: json_object, as stock ADAS (reflection/debug_thought allowed)")
 
     clients = build_role_clients(args)
     configure_clients(worker=clients.worker, meta=clients.meta)

@@ -270,7 +270,29 @@ footer { border-top: 1px solid var(--cp-border); padding: 24px 0; color: var(--c
 .multiple { border: 1px solid var(--cp-border); border-radius: 12px; padding: 10px 12px 6px; background: var(--cp-bg-elevated); }
 .multiple h4 { margin: 0 0 2px; font-size: 12px; display: flex; justify-content: space-between; gap: 8px; }
 .multiple h4 span { font-weight: 400; color: var(--cp-text-muted); }
+.qnav { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+.qnav a { text-decoration: none; border: 1px solid var(--cp-border); background: var(--cp-bg-elevated); border-radius: 999px; padding: 6px 12px; font-size: 12px; color: var(--cp-text); }
+.qnav a b { color: var(--cp-accent); margin-right: 6px; }
+.qnav a:hover, .qnav a:focus-visible { border-color: var(--cp-accent); }
+.qcard { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 28px; margin-bottom: 24px; scroll-margin-top: 72px; }
+.qcard > * { min-width: 0; }
+.qcard .chart { overflow-x: auto; }
+.qcard .qnum { font-size: 11px; font-weight: 700; letter-spacing: .8px; color: var(--cp-accent); }
+.qcard h3 { font-size: 19px; line-height: 1.3; margin: 4px 0 10px; }
+.qcard ul { margin: 10px 0 12px; padding-left: 18px; font-size: 13px; color: var(--cp-text-soft); }
+.qcard li { margin-bottom: 6px; }
+.verdict { display: inline-block; font-size: 12px; font-weight: 600; padding: 4px 10px; border-radius: 6px; margin-bottom: 8px; border: 1px solid var(--cp-border-strong); color: var(--cp-text); }
+.verdict.no { color: var(--cp-danger); border-color: var(--cp-danger); }
+.verdict.yes { color: var(--cp-success); border-color: var(--cp-success); }
+.verdict.mixed { color: var(--cp-warning); border-color: var(--cp-warning); }
+.versus { display: grid; grid-template-columns: 1fr minmax(90px, 150px) 1fr; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--cp-border); }
+.versus:last-child { border-bottom: 0; }
+.versus .side { font-size: 12px; color: var(--cp-text-muted); }
+.versus .side b { display: block; font-size: 20px; color: var(--cp-text); letter-spacing: -.5px; }
+.versus .mid { font-size: 11px; color: var(--cp-text-muted); text-align: center; }
+.versus .mid strong { display: block; color: var(--cp-text); font-size: 12px; }
 @media (max-width: 1100px) {
+  .qcard { grid-template-columns: 1fr; }
   .shell { padding: 0 24px; }
   .main-aside, .aside-main { grid-template-columns: 1fr; }
   .metrics { gap: 12px; }
@@ -325,28 +347,30 @@ footer { border-top: 1px solid var(--cp-border); padding: 24px 0; color: var(--c
   <div>
     <div class="eyebrow">Campaign field guide · updated November 2026</div>
     <h1>Where does automated agent design <span class="accent">still help?</span></h1>
-    <p class="lead">Four search panels on open models, a hosted-model arm on GitHub Copilot, and the controls that explain them. The search beat every hand-designed agent in only one setting. It also wrote nearly a thousand inspectable designs, and you can open each one here.</p>
+    <p class="lead">Four search panels on open models, a hosted-model arm on GitHub Copilot, the controls that explain them, and a pre-registered designer × worker crossover on two splits built to have headroom. Over 1,300 inspectable designs; you can open each one here.</p>
     <div class="pills" id="hero-pills"></div>
   </div>
   <aside class="hero-note">
     <div class="eyebrow">The central result</div>
-    <p class="statement">ADAS helps where the worker is weak and the gap is something code can fix. Once the strongest control is in place, the gains elsewhere vanish.</p>
-    <p>ARC with Phi-4: +9 to +15 points over the best hand-designed agent. MMLU, MGSM: no gain. DROP: one small, real gain with Mistral-7B. On hosted models, a one-line answer-format instruction matches every searched design.</p>
-    <button class="source" data-ref="arcPanel">Read the ARC panel evidence →</button>
+    <p class="statement">ADAS helps only where there is headroom that code can use. On saturated benchmarks a one-line control matches it; on unsaturated splits it wins, and the worker matters more than the designer.</p>
+    <p>ARC with Phi-4: +9 to +15 over the best seed. MMLU, MGSM, stock DROP: no gain. DROP-hard: Sonnet designing for itself is the first search to beat format-CoT (+5.9, +6.6). ARC-hard v2: every search +11 to +20 over one call. Worker effect +8.2, designer +3.3.</p>
+    <button class="source" data-ref="assess.q1">Read the synthesis →</button>
   </aside>
 </div>
 <nav class="nav-wrap" aria-label="Results sections">
   <div class="shell tabs" role="tablist" aria-label="Explorer views">
     <button class="tab" role="tab" id="tab-overview" aria-controls="view-overview" aria-selected="true" tabindex="0" data-view="overview">01 / Overview</button>
-    <button class="tab" role="tab" id="tab-panels" aria-controls="view-panels" aria-selected="false" tabindex="-1" data-view="panels">02 / Search panels</button>
-    <button class="tab" role="tab" id="tab-atlas" aria-controls="view-atlas" aria-selected="false" tabindex="-1" data-view="atlas">03 / Design atlas</button>
-    <button class="tab" role="tab" id="tab-space" aria-controls="view-space" aria-selected="false" tabindex="-1" data-view="space">04 / Design space<span class="new">NEW</span></button>
-    <button class="tab" role="tab" id="tab-controls" aria-controls="view-controls" aria-selected="false" tabindex="-1" data-view="controls">05 / Controls</button>
-    <button class="tab" role="tab" id="tab-copilot" aria-controls="view-copilot" aria-selected="false" tabindex="-1" data-view="copilot">06 / Copilot arm</button>
-    <button class="tab" role="tab" id="tab-failures" aria-controls="view-failures" aria-selected="false" tabindex="-1" data-view="failures">07 / Failure anatomy</button>
-    <button class="tab" role="tab" id="tab-headroom" aria-controls="view-headroom" aria-selected="false" tabindex="-1" data-view="headroom">08 / Scaffold headroom</button>
-    <button class="tab" role="tab" id="tab-original" aria-controls="view-original" aria-selected="false" tabindex="-1" data-view="original">09 / Original ADAS</button>
-    <button class="tab" role="tab" id="tab-evidence" aria-controls="view-evidence" aria-selected="false" tabindex="-1" data-view="evidence">10 / Evidence &amp; limits</button>
+    <button class="tab" role="tab" id="tab-questions" aria-controls="view-questions" aria-selected="false" tabindex="-1" data-view="questions">02 / Seven questions<span class="new">NEW</span></button>
+    <button class="tab" role="tab" id="tab-crossover" aria-controls="view-crossover" aria-selected="false" tabindex="-1" data-view="crossover">03 / Designer × worker<span class="new">NEW</span></button>
+    <button class="tab" role="tab" id="tab-panels" aria-controls="view-panels" aria-selected="false" tabindex="-1" data-view="panels">04 / Search panels</button>
+    <button class="tab" role="tab" id="tab-atlas" aria-controls="view-atlas" aria-selected="false" tabindex="-1" data-view="atlas">05 / Design atlas</button>
+    <button class="tab" role="tab" id="tab-space" aria-controls="view-space" aria-selected="false" tabindex="-1" data-view="space">06 / Design space</button>
+    <button class="tab" role="tab" id="tab-controls" aria-controls="view-controls" aria-selected="false" tabindex="-1" data-view="controls">07 / Controls</button>
+    <button class="tab" role="tab" id="tab-copilot" aria-controls="view-copilot" aria-selected="false" tabindex="-1" data-view="copilot">08 / Copilot arm</button>
+    <button class="tab" role="tab" id="tab-failures" aria-controls="view-failures" aria-selected="false" tabindex="-1" data-view="failures">09 / Failure anatomy</button>
+    <button class="tab" role="tab" id="tab-headroom" aria-controls="view-headroom" aria-selected="false" tabindex="-1" data-view="headroom">10 / Scaffold headroom</button>
+    <button class="tab" role="tab" id="tab-original" aria-controls="view-original" aria-selected="false" tabindex="-1" data-view="original">11 / Original ADAS</button>
+    <button class="tab" role="tab" id="tab-evidence" aria-controls="view-evidence" aria-selected="false" tabindex="-1" data-view="evidence">12 / Evidence &amp; limits</button>
   </div>
 </nav>
 <main id="main" class="shell">
@@ -371,14 +395,52 @@ footer { border-top: 1px solid var(--cp-border); padding: 24px 0; color: var(--c
       <div class="insight"><span class="q">DROP · MISTRAL-7B</span><p>Self-Consistency pooled over the three cells (43.4 F1), the best seed on test. Format-CoT does not beat it on Mistral (−2.8).</p></div>
       <div class="insight"><span class="q">ARC · PHI-4</span><p>Quality-Diversity pooled over the three cells (20.9%), the best seed on test. Intervals resample the 60 tasks.</p></div>
       <div class="insight"><span class="q">COPILOT · DROP</span><p>Format-CoT: chain-of-thought plus one instruction to answer in the F1 metric's own form. One call, 94–95 F1.</p></div>
+      <div class="insight"><span class="q">CROSSOVER · DROP-HARD · ARC-HARD V2</span><p>Format-CoT on DROP-hard (68–77 F1, both workers). On ARC-hard v2 the best multi-call seed (Self-Refine, 82.4%), since every search beats one call by 11–20 points.</p></div>
     </aside>
   </div>
-  <div class="section-head"><div><div class="section-number">WHAT WE NOW KNOW</div><h2>Eight findings, with their evidence.</h2></div></div>
+  <div class="section-head"><div><div class="section-number">WHAT WE NOW KNOW</div><h2>Eleven findings, with their evidence.</h2></div></div>
   <div class="grid-3" id="overview-findings"></div>
   <article class="card"><div class="card-head"><div><h3>How the evidence accumulated</h3><p>Batches on Snellius (H100s, vLLM) and a parallel arm on GitHub Copilot models run from a laptop.</p></div></div><div class="timeline" id="overview-timeline"></div></article>
 </section>
 
-<!-- 02 PANELS -->
+<!-- 02 QUESTIONS -->
+<section id="view-questions" role="tabpanel" aria-labelledby="tab-questions" hidden>
+  <div class="section-head"><div><div class="section-number">CAMPAIGN SYNTHESIS · SEVEN QUESTIONS · 27 NOVEMBER</div><h2>What the whole campaign now answers.</h2><p>Open models on vLLM (four panels, the batch-15 controls), hosted models on GitHub Copilot (Phases 0–3, the GPT-6 Luna replication, the ARC screen) and the designer × worker crossover, read against seven questions. Charts are recomputed from the archives on this page; public leaderboard positions are as cited in the study assessment.</p></div><button class="source" data-ref="assess.headline">Study assessment</button></div>
+  <nav class="qnav" id="q-nav" aria-label="Jump to a question"></nav>
+  <div id="q-cards"></div>
+</section>
+
+<!-- 03 CROSSOVER -->
+<section id="view-crossover" role="tabpanel" aria-labelledby="tab-crossover" hidden>
+  <div class="section-head"><div><div class="section-number">DESIGNER × WORKER CROSSOVER · COPILOT · 23–26 NOVEMBER · PRE-REGISTERED</div><h2>Who should design for whom?</h2><p id="xo-lead"></p></div><div class="controls"><button class="source" data-ref="xover.summary">Crossover findings</button><button class="source" data-ref="xplan.question">Pre-registration</button></div></div>
+  <div class="metrics" id="xo-metrics"></div>
+  <div class="grid-3" id="xo-answers"></div>
+  <div class="grid-2">
+    <article class="card"><div class="card-head"><div><h3>The 2 × 2 on DROP-hard</h3><p>Selected design's test F1 on 300 questions. Lines join one worker across the two designers; small dots are replicates a and b, large dots their mean. Bands: each worker's one-call format-CoT, run and re-run.</p></div></div><div id="xo-interaction" class="chart" aria-label="Designer by worker interaction on DROP-hard"></div><div class="legend" id="xo-interaction-legend"></div><div id="xo-effects" class="chart"></div><button class="source" data-ref="xover.effects">Crossover table</button></article>
+    <article class="card"><div class="card-head"><div><h3>Every search against three references</h3><p id="xo-forest-sub"></p></div><div class="segmented" id="xo-ref"><button data-ref="vsControl" aria-pressed="true">One-call control</button><button data-ref="vsBestSeed" aria-pressed="false">Best seed</button><button data-ref="vsRandom" aria-pressed="false">Random recombination</button></div></div><div id="xo-forest" class="chart"></div><p class="footnote" id="xo-forest-note"></p><button class="source" data-ref="xover.dropSearches">DROP-hard table</button> <button class="source" data-ref="xover.arcSearches">ARC-hard table</button></article>
+  </div>
+  <article class="card" style="margin-bottom:24px"><div class="card-head"><div><h3>How each search moved</h3><p>Validation score of every generated design by generation. The five designs each search sent to test carry a stem to their test score (ring); the large dark ring is the validation pick. Band: hand-designed seeds on validation. Dashed line: the one-call control on validation. Click a design to open it in the atlas.</p></div><div class="segmented" id="xo-split"><button data-split="drop" aria-pressed="true">DROP-hard</button><button data-split="arc" aria-pressed="false">ARC-hard v2</button></div></div><div id="xo-multiples" class="multiples"></div><p class="footnote" id="xo-multiples-note"></p></article>
+  <div class="grid-2">
+    <article class="card"><div class="card-head"><div><h3>What accuracy costs</h3><p id="xo-cost-sub"></p></div><div class="segmented" id="xo-cost-split"><button data-split="drop" aria-pressed="true">DROP-hard</button><button data-split="arc" aria-pressed="false">ARC-hard v2</button></div></div><div id="xo-cost" class="chart" aria-label="Test score against credits per question"></div><div class="legend" id="xo-cost-legend"></div></article>
+    <article class="card"><h3>Two runs of the same setup</h3><p>Test score of the selected design in replicates a and b, and the best of the five designs each search tested. The gap between the two is how much validation selection left on the table.</p><div id="xo-reps" class="chart"></div><p class="footnote" id="xo-reps-note"></p></article>
+  </div>
+  <div class="grid-2">
+    <article class="card"><h3>What each designer writes</h3><p>One square per generated design, in generation order; the selected design is outlined. DROP-hard: does the code tell the worker the answer's surface form? ARC-hard: leave-one-out validation over the demonstrations, and dihedral frames.</p><div id="xo-motifs" class="chart"></div><div class="legend" id="xo-motifs-legend"></div><button class="source" data-ref="xover.dropDesigns">DROP-hard designs</button> <button class="source" data-ref="xover.arcDesigns">ARC-hard designs</button></article>
+    <article class="card"><h3>Designer's fingerprint, or worker's?</h3><p>Haiku and Sonnet each designed for both workers on DROP-hard. For every design, where do its five nearest designs from <strong>other runs</strong> come from? Ticks mark the share expected from group sizes alone.</p><div id="xo-fingerprint" class="chart"><p class="loading">Unpacking design archives…</p></div><div class="legend" id="xo-fingerprint-legend"></div><p class="footnote" id="xo-fingerprint-note"></p></article>
+  </div>
+  <div class="grid-2">
+    <article class="card"><h3>Splits built to have headroom</h3><p>Both splits were fixed by rules before any study designer or worker ran. A validation screen then applied the saturation rule: best fixed agent at most 85%, CoT at least 25% (DROP) or 10% (ARC).</p><div id="xo-funnel" class="chart"></div><div id="xo-screen" class="chart"></div><button class="source" data-ref="xover.splits">Splits and screen</button> <button class="source" data-ref="xplan.rule">Saturation rule</button></article>
+    <article class="card"><h3>Is the worker doing the work?</h3><p>The six selected ARC-hard designs, re-run on all 142 test runs with the worker disabled (0 credits), against their score with the worker.</p><div id="xo-attrib" class="chart"></div><p class="footnote">DROP-hard: five of eleven search cells were checked with an empty stub worker: 0 of 35 seeds and 0 of 75 designs score. The other DROP-hard checks were blocked by the organisation's content-exclusion policy on the split file and were not run.</p><button class="source" data-ref="xover.attribution">Attribution</button></article>
+  </div>
+  <article class="card" style="margin-bottom:24px"><div class="card-head"><div><h3>66 hours on one shared account</h3><p>Calls per 30 minutes across every cell of the study, Europe/Paris time. Up to 12 cells ran at once under account-wide pacing; below, when each search was designing and when it was testing.</p></div></div><div id="xo-ops" class="chart" aria-label="Calls per 30 minutes"></div><div class="legend" id="xo-ops-legend"></div><div id="xo-gantt" class="chart" aria-label="Search timeline"></div><button class="source" data-ref="xover.ops">How it ran</button> <button class="source" data-ref="crossoverLog">Run log</button></article>
+  <div class="grid-2">
+    <article class="card"><h3>Calls by role and model</h3><div id="xo-calls" class="table-wrap"></div><p class="footnote">Every cell the findings report, smoke cells and the DROP-hard reference pool included. "Other" is mostly the service failing to respond; the gateway retries transient failures and rate limits.</p><button class="source" data-ref="xover.calls">Call table</button></article>
+    <article class="card"><h3>Where the credits went</h3><div id="xo-spend" class="chart"></div><p class="footnote" id="xo-spend-note"></p></article>
+  </div>
+  <article class="card"><h3>Read with care</h3><div id="xo-caveats" class="grid-2" style="margin-bottom:0"></div><button class="source" data-ref="xover.deviations">Deviations</button> <button class="source" data-ref="xplan.amendments">Plan amendments</button></article>
+</section>
+
+<!-- 04 PANELS -->
 <section id="view-panels" role="tabpanel" aria-labelledby="tab-panels" hidden>
   <div class="section-head">
     <div><div class="section-number">FOUR SEARCH PANELS · OPEN MODELS ON VLLM</div><h2 id="panel-title">Search panel</h2><p id="panel-subtitle"></p></div>
@@ -407,7 +469,7 @@ footer { border-top: 1px solid var(--cp-border); padding: 24px 0; color: var(--c
   <article class="card"><h3>Selection, cell by cell</h3><div id="panel-table" class="table-wrap"></div><p class="footnote" id="panel-table-note"></p></article>
 </section>
 
-<!-- 03 ATLAS -->
+<!-- 05 ATLAS -->
 <section id="view-atlas" role="tabpanel" aria-labelledby="tab-atlas" hidden>
   <div class="section-head">
     <div><div class="section-number">Q7 + Q8 · WHAT THE SEARCH ACTUALLY WROTE</div><h2>Every design, drawn from its code.</h2><p>Each design's <code>forward()</code> is parsed (never run) into a dataflow diagram: worker agents and how many copies the code builds, plain-Python vote/rank and code-execution steps, and what feeds what. Dotted edges are decisions (routing, gating); a loop on a node means it reads its own earlier output.</p></div>
@@ -445,7 +507,7 @@ footer { border-top: 1px solid var(--cp-border); padding: 24px 0; color: var(--c
   </div>
 </section>
 
-<!-- 04 DESIGN SPACE -->
+<!-- 06 DESIGN SPACE -->
 <section id="view-space" role="tabpanel" aria-labelledby="tab-space" hidden>
   <div class="section-head">
     <div><div class="section-number">Q7–Q9 · HOW SIMILAR ARE THE DESIGNS?</div><h2>Seven ways to embed a design, and what similarity reveals.</h2><p>Each design becomes a vector or a distance seven ways: rule-based features, its syntax tree, its dataflow graph, its tokens, two neural embeddings, and the designer's stated rationale. An eighth view compares behaviour: which questions it gets wrong. Distances give a map, clusters, and tests of what similarity predicts. Code is parsed, never run.</p></div>
@@ -491,7 +553,7 @@ footer { border-top: 1px solid var(--cp-border); padding: 24px 0; color: var(--c
   </div>
 </section>
 
-<!-- 05 CONTROLS -->
+<!-- 07 CONTROLS -->
 <section id="view-controls" role="tabpanel" aria-labelledby="tab-controls" hidden>
   <div class="section-head"><div><div class="section-number">BATCH 15 · REVIEWER CONTROLS (NOVEMBER 9–11)</div><h2>Is it the design, the format, or the setup?</h2><p>Three controls answer a mock TMLR review. Two have reported; the third, a blind stock-format designer, is still queued. Tables are generated by <code>experiments/analysis/controls_report.py</code> from the local results.</p></div><button class="source" data-ref="batch15">Batch 15 plan in the run log</button></div>
   <div class="grid-2">
@@ -534,7 +596,7 @@ footer { border-top: 1px solid var(--cp-border); padding: 24px 0; color: var(--c
   </article>
 </section>
 
-<!-- 05 COPILOT -->
+<!-- 08 COPILOT -->
 <section id="view-copilot" role="tabpanel" aria-labelledby="tab-copilot" hidden>
   <div class="section-head"><div><div class="section-number">GITHUB COPILOT ARM · HOSTED MODELS, LOCAL MAC</div><h2>ADAS reproduces, and the gain is answer format.</h2><p>Claude Haiku 5.5 designed agents for itself on DROP, then a pre-registered replication used GPT-6 Luna as the worker with two designers and two search modes. Totals: <span id="copilot-credits"></span> AI credits.</p></div><button class="source" data-ref="copilot.summary">Copilot findings summary</button></div>
   <div class="metrics" id="copilot-metrics"></div>
@@ -558,7 +620,7 @@ footer { border-top: 1px solid var(--cp-border); padding: 24px 0; color: var(--c
   </div>
 </section>
 
-<!-- 06 FAILURES -->
+<!-- 09 FAILURES -->
 <section id="view-failures" role="tabpanel" aria-labelledby="tab-failures" hidden>
   <div class="section-head"><div><div class="section-number">Q6 · WHAT ACTUALLY BREAKS</div><h2>A design can run cleanly and still be broken.</h2><p>Compiling, returning, and answering correctly are separate milestones. The failures that mattered most were silent ones.</p></div></div>
   <div class="grid-2">
@@ -581,7 +643,7 @@ footer { border-top: 1px solid var(--cp-border); padding: 24px 0; color: var(--c
   </article>
 </section>
 
-<!-- 07 HEADROOM -->
+<!-- 10 HEADROOM -->
 <section id="view-headroom" role="tabpanel" aria-labelledby="tab-headroom" hidden>
   <div class="section-head"><div><div class="section-number">Q1 · BEFORE ANY SEARCH</div><h2>How much can a hand-designed scaffold add?</h2><p>Seed-agent screens choose where a search is worth running. They are screens: one pass on 128 questions gives roughly ±8 points per agent.</p></div></div>
   <div class="grid-2">
@@ -595,7 +657,7 @@ footer { border-top: 1px solid var(--cp-border); padding: 24px 0; color: var(--c
   <article class="card"><h3>Worker baselines (first screen)</h3><div id="head-workers" class="table-wrap"></div><button class="source" data-ref="workers">Worker table</button><details><summary>First-shot designer screen (six proposals each, not executed)</summary><div id="head-shots" class="table-wrap"></div><button class="source" data-ref="firstShots">Designer screen</button></details></article>
 </section>
 
-<!-- 08 ORIGINAL -->
+<!-- 11 ORIGINAL -->
 <section id="view-original" role="tabpanel" aria-labelledby="tab-original" hidden>
   <div class="section-head"><div><div class="section-number">REFERENCE COLLECTION · GPT-3.5 (HU, LU &amp; CLUNE)</div><h2>The original archives.</h2><p>164 stored agents across five domains, plus the MGSM transfer file, from the ADAS repository's GPT-3.5 runs. Kept separate from the modern experiments.</p></div><label class="control">Search winner <select id="original-selection"><option value="validation">Highest validation score</option><option value="test">Highest test score (retrospective)</option></select></label></div>
   <div class="notice" id="original-selection-note"></div>
@@ -609,7 +671,7 @@ footer { border-top: 1px solid var(--cp-border); padding: 24px 0; color: var(--c
   <article class="card"><div class="card-head"><div><h3>Transfer: MGSM-designed agents on other domains</h3><p>Hatched cells have no comparable stored value.</p></div><label class="control">Display <select id="transfer-mode"><option value="delta">Difference from CoT</option><option value="absolute">Absolute score</option></select></label></div><div id="transfer-chart" class="chart"></div></article>
 </section>
 
-<!-- 09 EVIDENCE -->
+<!-- 12 EVIDENCE -->
 <section id="view-evidence" role="tabpanel" aria-labelledby="tab-evidence" hidden>
   <div class="section-head"><div><div class="section-number">PROVENANCE · WHAT IS AND IS NOT KNOWN</div><h2>A result is only as strong as its evidence.</h2><p>Panel numbers are recomputed from the raw archives and checked against every written table at build time. Nothing on this page runs a model or a design.</p></div></div>
   <div class="grid-2">

@@ -2,12 +2,14 @@
 const SP_COLORS = ["accent", "link", "success", "warning"];
 const SP_SHAPES = [d3.symbolCircle, d3.symbolSquare, d3.symbolTriangle, d3.symbolDiamond];
 const SP_LAYER_SHORT = {structural: "Rule-based", tree: "AST pq-grams", graph: "Dataflow WL", tokens: "Tokens", prompts: "Prompts", code: "Neural code", rationale: "Rationale", behaviour: "Behaviour"};
-const SP_EXPERIMENT_SHORT = {mmlu: "MMLU", mgsm: "MGSM", drop: "DROP", arc: "ARC", "copilot-haiku": "Copilot · Haiku", "copilot-luna": "Copilot · Luna"};
+const SP_EXPERIMENT_SHORT = {mmlu: "MMLU", mgsm: "MGSM", drop: "DROP", arc: "ARC", "copilot-haiku": "Copilot · Haiku", "copilot-luna": "Copilot · Luna",
+  "xover-drop-luna": "DROP-hard · Luna", "xover-drop-sonnet": "DROP-hard · Sonnet", "xover-arc-luna": "ARC-hard · Luna"};
 const spState = {scope: "all", layer: null, color: "experiment", highlight: null, design: null, query: ""};
 let SPACE = null;
 
 function spMembers(scope) {
-  return ATLAS.designs.filter(d => scope === "all" || (scope === "gpt35" ? d.experiment.startsWith("gpt35") : d.experiment === scope));
+  const experiments = SPACE?.scopes.find(s => s.id === scope)?.experiments;
+  return ATLAS.designs.filter(d => scope === "all" || (experiments ? experiments.includes(d.experiment) : d.experiment === scope));
 }
 function spLayers(scope) {
   const maps = SPACE.maps[scope] || {};
@@ -101,7 +103,8 @@ async function renderSpace() {
   layerSelect.value = spState.layer;
   const colorSelect = $("#sp-color");
   [...colorSelect.options].forEach(o => {
-    o.disabled = (o.value === "experiment" && !["all", "gpt35"].includes(spState.scope))
+    const scopeExperiments = SPACE.scopes.find(x => x.id === spState.scope)?.experiments;
+    o.disabled = (o.value === "experiment" && scopeExperiments != null && scopeExperiments.length < 2)
       || (["kind", "novelty"].includes(o.value) && spState.scope === "gpt35");
   });
   if ([...colorSelect.options].find(o => o.value === spState.color)?.disabled) spState.color = "designer";
@@ -375,7 +378,8 @@ function renderSpaceStatic() {
   // Fingerprints: all tasks (designer, task) and Copilot Luna (designer across replicates).
   {
     const groups = [["all", "designerCross", "designerCrossNull", "Designer, across tasks"], ["all", "experimentCross", "experimentCrossNull", "Task, across designers"],
-      ["copilot-luna", "designerCross", "designerCrossNull", "Designer, across Copilot replicates"]];
+      ["copilot-luna", "designerCross", "designerCrossNull", "Designer, across Copilot replicates"],
+      ["xover-drop", "designerCross", "designerCrossNull", "Designer, across crossover runs (both workers)"]];
     const rows = [];
     groups.forEach(([scope, key, nullKey, label]) => {
       const fp = SPACE.fingerprints[scope] || {};
@@ -497,6 +501,11 @@ function renderSpaceInsights() {
   const surrogateRho = Object.entries(s).filter(([e]) => SP_EXPERIMENT_SHORT[e]).map(([, v]) => v.code?.rho).filter(v => v != null);
   const items = [
     ["FINDING", "Designs cluster, and the clusters are designers.", `Within each experiment the clusters line up with the designer (NMI up to ${d3.max(textNmi).toFixed(2)} for tokens). Excluding a design's own run, its nearest neighbours still name the designer ${Math.round(fp.code.designerCross * 100)}% of the time across tasks (null ${Math.round(fp.code.designerCrossNull * 100)}%); writing style is the strongest tell (rationale ${Math.round(fp.rationale.designerCross * 100)}%).`],
+    ...(SPACE.designerWorker?.layers?.code ? [(() => {
+      const dw = SPACE.designerWorker, t = l => ({d: dw.layers[l].shares.designer + dw.layers[l].shares.both, w: dw.layers[l].shares.worker + dw.layers[l].shares.both});
+      const c = t("code"), b = dw.layers.behaviour ? t("behaviour") : null, e = Math.round((dw.expected.designer + dw.expected.both) * 100);
+      return ["FINDING", "Designers do not tailor designs to the worker.", `In the DROP-hard crossover (Haiku and Sonnet each designing for Luna and for Sonnet), ${Math.round(c.d * 100)}% of a design's nearest other-run neighbours under the neural code embedding share its designer and ${Math.round(c.w * 100)}% its worker (${e}% expected for each).${b ? ` Behaviour is the reverse: ${Math.round(b.w * 100)}% share the worker.` : ""} Style comes from the designer; what fails comes from the worker.`];
+    })()] : []),
     ["FINDING", "Wording diverges; wiring converges.", `The dataflow-graph view has the weakest designer signal (cluster NMI ${d3.min(graphNmi).toFixed(2)}–${d3.max(graphNmi).toFixed(2)} vs ${d3.min(textNmi).toFixed(2)}–${d3.max(textNmi).toFixed(2)} for tokens) and usually one dominant topology. Designers mostly differ in what they write, not in how they wire agents.`],
     ["FINDING", "Looking alike rarely means failing alike.", `Code distance tracks error-set distance weakly on MMLU, MGSM and Mistral DROP (Mantel ρ ${behaviourRange(["mmlu", "mgsm", "drop"])}), strongly on ARC (${behaviourRange(["arc"])}) where mechanisms differ (gpt-oss-120b's program-search designs form their own behaviour island), and on Copilot Haiku DROP mainly through wording (prompts ${rho("copilot-haiku", "prompts", "behaviour")?.toFixed(2)}, structure ${rho("copilot-haiku", "structural", "behaviour")?.toFixed(2)}): the answer-format story again.`],
     ["FINDING", "The landscape is rugged.", `A near-identical or prompt-only child differs from its parent by a median ${dyn.rugged.mmlu.near} points on MMLU and ${dyn.rugged.drop.near} F1 on DROP — about as much as two random designs from the same run (${dyn.rugged.mmlu.random}, ${dyn.rugged.drop.random}). One 24-line edit took a gpt-oss-120b MGSM design from 85.9% to 24.2%.`],

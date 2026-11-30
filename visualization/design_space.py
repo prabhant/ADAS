@@ -54,7 +54,7 @@ from experiments.analysis.extract_features import FEATURE_NAMES, canonicalize, e
 from experiments.analysis.prompt_semantics import extract_prompts  # noqa: E402
 from experiments.analysis.tree_distance import _label, tree_edit_distance  # noqa: E402
 
-VERSION = 6
+VERSION = 8
 LAYERS = [
     {"id": "structural", "label": "Rule-based features", "family": "Rule-based",
      "description": "12 canonical-AST features from the project's analysis layer plus 8 diagram traits; log-scaled counts, pooled z-scores, project weights; Euclidean."},
@@ -82,6 +82,8 @@ SCOPES = [
     {"id": "arc", "label": "ARC · Phi-4", "experiments": ["arc"]},
     {"id": "copilot-haiku", "label": "Copilot DROP · Haiku", "experiments": ["copilot-haiku"]},
     {"id": "copilot-luna", "label": "Copilot DROP · GPT-6 Luna", "experiments": ["copilot-luna"]},
+    {"id": "xover-drop", "label": "Crossover DROP-hard · Luna and Sonnet workers", "experiments": ["xover-drop-luna", "xover-drop-sonnet"]},
+    {"id": "xover-arc", "label": "Crossover ARC-hard v2 · Luna worker", "experiments": ["xover-arc-luna"]},
     {"id": "gpt35", "label": "Original ADAS · GPT-3.5", "experiments": ["gpt35-mmlu", "gpt35-mgsm", "gpt35-drop", "gpt35-gpqa", "gpt35-arc"]},
 ]
 COUNT_FEATURES = {"n_agent_sites", "n_agents_static", "n_call_sites", "n_branches", "n_distinct_roles",
@@ -280,7 +282,7 @@ def behaviour_vectors(results: Path, copilot: Path, atlas: dict) -> dict:
     for cell in cells:
         if cell.startswith(("pan_", "pmg_", "pdr_", "par_")):
             root, use_test = results / cell, True
-        elif cell.startswith(("cp2_", "cp3_", "cpl_")):
+        elif cell.startswith(("cp2_", "cp3_", "cpl_", "cpx_")):
             root, use_test = copilot / cell, False
         else:
             continue
@@ -510,7 +512,7 @@ def compute(atlas: dict, code: dict, results: Path, copilot: Path) -> dict:
         members = [d for d in designs if scope["experiments"] is None or d["experiment"] in scope["experiments"]]
         if not members:
             continue
-        space["scopes"].append({"id": scope["id"], "label": scope["label"]})
+        space["scopes"].append({"id": scope["id"], "label": scope["label"], "experiments": scope["experiments"]})
         unique = sorted({d["hash"] for d in members})
         uidx = [hindex[h] for h in unique]
         upos = {h: i for i, h in enumerate(unique)}
@@ -548,11 +550,16 @@ def compute(atlas: dict, code: dict, results: Path, copilot: Path) -> dict:
                 "nmiRun": round(float(normalized_mutual_info_score(cells, gen_labels)), 3) if len(set(cells)) > 1 else None,
             }
             designer_cross, designer_null = cross_run_accuracy(sub, designers, cells) if repeated(designers, cells) else (None, None)
+            designer_cross_bench, designer_bench_null = (
+                cross_run_accuracy(sub, designers, experiments)
+                if repeated(designers, experiments) else (None, None)
+            )
             experiment_cross, experiment_null = cross_run_accuracy(sub, experiments, cells) if repeated(experiments, cells) else (None, None)
             scope_fp[layer] = {
                 "designer": knn_accuracy(sub, designers),
                 "designerChance": max(Counter(designers).values()) / len(designers) if designers else None,
                 "designerCross": designer_cross, "designerCrossNull": designer_null,
+                "designerCrossBenchmark": designer_cross_bench, "designerCrossBenchmarkNull": designer_bench_null,
                 "experimentCross": experiment_cross, "experimentCrossNull": experiment_null,
                 "run": knn_accuracy(sub, cells) if len(set(cells)) > len(set(designers)) else None,
                 "runChance": max(Counter(cells).values()) / len(cells) if cells else None,
@@ -629,11 +636,53 @@ def compute(atlas: dict, code: dict, results: Path, copilot: Path) -> dict:
         space["fingerprints"][scope["id"]] = scope_fp
 
     space.update(search_dynamics(designs, static, hindex, vectors))
+    space["designerWorker"] = designer_vs_worker(designs, static, vectors, hindex)
     space["teds"] = ted_validation(codes, static["tree"])
     return space
 
 
-N_VALID = {"arc": 100}
+N_VALID = {"arc": 100, "xover-arc-luna": 60}
+XOVER_WORKER = {"xover-drop-luna": "luna", "xover-drop-sonnet": "sonnet"}
+
+
+def designer_vs_worker(designs: list, static: dict, vectors: dict, hindex: dict) -> dict:
+    """DROP-hard 2 x 2 (Haiku and Sonnet, each designing for Luna and for Sonnet).
+
+    For every generated design, its five nearest designs from other runs are sorted into: the
+    same designer and worker (the other replicate, 15 designs), the same designer for the
+    other worker (30), the other designer for the same worker (30), and neither (30). Shares
+    above 1/7, 2/7, 2/7, 2/7 mean that relation pulls designs together. Mean distances to
+    each group are reported relative to "neither".
+    """
+    members = [d for d in designs if d["experiment"] in XOVER_WORKER and not d["seed"]
+               and d["designer"] in ("haiku", "sonnet")]
+    if len(members) < 40:
+        return {}
+    group_of = lambda a, b: ("both" if a["designer"] == b["designer"] and XOVER_WORKER[a["experiment"]] == XOVER_WORKER[b["experiment"]]  # noqa: E731
+                             else "designer" if a["designer"] == b["designer"]
+                             else "worker" if XOVER_WORKER[a["experiment"]] == XOVER_WORKER[b["experiment"]] else "neither")
+    matrices = {name: m[np.ix_([hindex[d["hash"]] for d in members], [hindex[d["hash"]] for d in members])]
+                for name, m in static.items()}
+    if all(d["id"] in vectors for d in members) and len({len(vectors[d["id"]]) for d in members}) == 1:
+        matrices["behaviour"] = behaviour_distance(np.vstack([vectors[d["id"]] for d in members]))
+    keys = ("both", "designer", "worker", "neither")
+    out = {"n": len(members), "runs": len({d["cell"] for d in members}),
+           "expected": {k: v for k, v in zip(keys, (1 / 7, 2 / 7, 2 / 7, 2 / 7))}, "layers": {}}
+    for name, matrix in matrices.items():
+        shares, dist = Counter(), defaultdict(list)
+        for i, a in enumerate(members):
+            others = [j for j, b in enumerate(members) if b["cell"] != a["cell"]]
+            row = matrix[i, others]
+            for j, b in enumerate(members):
+                if b["cell"] != a["cell"]:
+                    dist[group_of(a, b)].append(matrix[i, j])
+            for k in np.argsort(row, kind="stable")[:5]:
+                shares[group_of(a, members[others[k]])] += 1
+        total = sum(shares.values())
+        base = float(np.mean(dist["neither"]))
+        out["layers"][name] = {"shares": {k: round(shares[k] / total, 3) for k in keys},
+                               "relative": {k: round(float(np.mean(dist[k])) / base, 3) for k in keys}}
+    return out
 
 
 def search_dynamics(designs: list, static: dict, hindex: dict, vectors: dict) -> dict:

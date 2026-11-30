@@ -281,8 +281,8 @@ def bootstrap_confidence_interval(data, num_bootstrap_samples=100000, confidence
     # Compute the lower and upper percentiles for the confidence interval
     lower_percentile = (1.0 - confidence_level) / 2.0
     upper_percentile = 1.0 - lower_percentile
-    ci_lower = np.percentile(bootstrap_means, lower_percentile)
-    ci_upper = np.percentile(bootstrap_means, upper_percentile)
+    ci_lower = np.percentile(bootstrap_means, lower_percentile * 100)
+    ci_upper = np.percentile(bootstrap_means, upper_percentile * 100)
 
     # Compute the median of the bootstrap means
     median = np.median(bootstrap_means)

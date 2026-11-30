@@ -1,7 +1,7 @@
 // ---- Boot: routing, theme, export ----------------------------------------------------
-const VIEWS = ["overview", "panels", "atlas", "space", "controls", "copilot", "failures", "headroom", "original", "evidence"];
+const VIEWS = ["overview", "questions", "crossover", "panels", "atlas", "space", "controls", "copilot", "failures", "headroom", "original", "evidence"];
 const RENDER = {
-  overview: renderOverview, panels: renderPanels, atlas: renderAtlas, space: renderSpace, controls: renderControls, copilot: renderCopilot,
+  overview: renderOverview, questions: renderQuestions, crossover: renderCrossover, panels: renderPanels, atlas: renderAtlas, space: renderSpace, controls: renderControls, copilot: renderCopilot,
   failures: renderFailures, headroom: renderHeadroom, original: renderOriginal, evidence: renderEvidence,
 };
 function renderCurrent() {
@@ -65,7 +65,7 @@ window.addEventListener("resize", () => {
   if (Math.abs(innerWidth - lastWidth) < 4) return;
   lastWidth = innerWidth;
   clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(renderCurrent, 120);
+  resizeTimer = setTimeout(() => { const y = scrollY; renderCurrent(); scrollTo(0, y); }, 120);
 });
 window.addEventListener("hashchange", () => setView(location.hash.slice(1), false));
 renderChrome();

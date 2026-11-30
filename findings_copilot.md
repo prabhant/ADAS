@@ -45,8 +45,8 @@ The ARC study is in [findings_copilot_arc.md](findings_copilot_arc.md). The desi
 worker crossover, which repeats the designer question on unsaturated DROP-hard and
 ARC-hard splits with Claude Sonnet 5.5 as a designer and worker, is in
 [findings_copilot_crossover.md](findings_copilot_crossover.md). On DROP-hard it gives the
-first Copilot designs that beat format-CoT (Claude Sonnet 5.5 designing for itself, +5.9
-and +6.6 points).
+first Copilot designs that beat format-CoT (Claude Sonnet 5.5 designing for itself, +5.5
+and +6.2 points against pooled format-CoT; +5.9 and +6.6 against Run 1).
 
 ## Phase 0: what a Copilot call is and costs
 
@@ -83,6 +83,10 @@ sub-agent or runtime-initiated calls and no model substitution.
 * All three reason by default; reasoning tokens are most of the output cost.
 * `max_tokens` is not honoured by any of them (the capability override has no effect),
   so output caps are provider defaults.
+* `temperature` is likewise not supported by the Copilot SDK (`copilot_gateway.py`
+  accepts, logs, and ignores it). All multi-sample seeds (Self-Consistency,
+  Quality-Diversity) and multi-temperature designs therefore ran at each provider's fixed
+  default temperature rather than the requested sampling temperature.
 * A reasoning trace came back for GPT-6 Luna on a short probe, and for Claude Haiku 5.5
   in the designer calls of the smoke search.
 
@@ -217,10 +221,15 @@ Seeds on the same test questions: 76.6 to 82.6% F1. Format-CoT (below): 94.8%.
    structural depth 10, question-type routing in 11 of 30 designs), replicate b prompt-only
    ones (median 17 statements, depth 0, role specialisation in 29 of 30). Both reached the
    same test level.
-4. Haiku is a competent designer. No hallucinated framework calls, every successful design
-   worked on the first try, one design in 61 attempts was abandoned (a runtime exception).
-   The contamination scan flags 5 of 30 (a) and 3 of 30 (b) designs, all as
-   self-consistency, which they build on from the seed archive.
+4. Haiku is a competent designer. No hallucinated framework calls (note: an earlier audit
+   found `designer_signature.hallucinated_apis` failed to check agent methods due to an
+   AST canonicalization mismatch, now fixed), every successful design worked on the first
+   try, and one design in 61 attempts was abandoned (a runtime exception). The
+   contamination scan flags 5 of 30 (a: 4 self-consistency, 1 reflexion) and 3 of 30
+   (b: 1 llm-debate/quality-diversity, 2 role-assignment) designs, all building on the
+   seed archive. (An earlier regex bug in `contamination.py` also allowed substring false
+   positives such as `"pot"` in `"potential"` on broader scans; word boundaries are now
+   enforced.)
 5. Cost: 1,257 and 1,577 credits; 42,829 and 33,173 model calls; about 5 hours each.
 
 ## Phase 3.1: random recombination, no designer (Q7)
@@ -261,9 +270,11 @@ Same 300 test questions; one call per question for both agents.
 
 * Q1 and Q2: the cheapest point on the accuracy-cost front is the small model with the
   right answer format. GPT-6.1 Sol buys +1.6 points [+0.2, +3.3] over it at 8 times the
-  cost; Claude Sonnet 5.5 buys nothing at 23 times. The searched designs, a small model
-  plus an expensive scaffold, are dominated: no better than Haiku's format-CoT and below
-  GPT-6.1 Sol's (-1.3 [-2.7, -0.2] and -3.0 [-5.0, -1.3]).
+  cost; Claude Sonnet 5.5 buys nothing at 23 times (note: Copilot billed a hidden
+  `claude-sonnet-5` pre-call on Sonnet worker requests, inflating Sonnet's apparent per-call
+  cost by roughly 60–80% above standalone `claude-sonnet-5.5` pricing). The searched
+  designs, a small model plus an expensive scaffold, are dominated: no better than Haiku's
+  format-CoT and below GPT-6.1 Sol's (-1.3 [-2.7, -0.2] and -3.0 [-5.0, -1.3]).
 * Claude Opus 5.5 could not be measured: through Copilot it answers "400 The requested
   model is not supported" whenever the ADAS worker system prompt is present, while minimal
   and long plain prompts work.

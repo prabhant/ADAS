@@ -2,7 +2,7 @@
 function openDesign(id) {
   const original = id.match(/^(mmlu|mgsm|drop|gpqa|arc)-\d+$/);
   const experiment = original ? `gpt35-${original[1]}` : id.startsWith("pan_") ? "mmlu" : id.startsWith("pmg_") ? "mgsm" : id.startsWith("pdr_") ? "drop" : id.startsWith("par_") ? "arc"
-    : id.startsWith("cp2_") || id.startsWith("cp3_") ? "copilot-haiku" : "copilot-luna";
+    : id.startsWith("cp2_") || id.startsWith("cp3_") ? "copilot-haiku" : id.startsWith("cpx_") ? crossoverExperiment(id) : "copilot-luna";
   state.atlasExp = experiment;
   state.atlasDesign = id;
   state.atlasDesigner = "all";
@@ -11,13 +11,19 @@ function openDesign(id) {
   if (state.view !== "atlas") setView("atlas"); else renderAtlas();
   setTimeout(() => $("#atlas-detail")?.scrollIntoView({behavior: "smooth", block: "start"}), 60);
 }
+function crossoverExperiment(id) {
+  if (id.startsWith("cpx_a")) return "xover-arc-luna";
+  return /_for_claude-sonnet-5\.5_/.test(id) ? "xover-drop-sonnet" : "xover-drop-luna";
+}
+// Hosted-model experiments (Copilot arm and crossover): validation for every design, test for a few.
+function isHosted(exp) { return exp.startsWith("copilot") || exp.startsWith("xover"); }
 function openCopilot(cell) {
   loadAtlas().then(atlas => {
     const info = atlas.cellById.get(cell);
     if (info) openDesign(info.selected);
   });
 }
-function atlasDefaultY() { return state.atlasExp.startsWith("copilot") ? "validation" : "test"; }
+function atlasDefaultY() { return isHosted(state.atlasExp) ? "validation" : "test"; }
 function atlasUsesCalls() { return atlasDesigns().some(d => d.calls != null); }
 function atlasX(d) { return atlasUsesCalls() ? d.calls : (d.seed ? 0 : Number(d.generation)); }
 function atlasDesigns() {
@@ -87,7 +93,7 @@ async function renderAtlas() {
 function cellLabel(cell) {
   const info = ATLAS.cellById.get(cell);
   if (!info) return cell;
-  return info.experiment.startsWith("copilot") ? info.label : designerName(info.designer);
+  return isHosted(info.experiment) ? info.label : designerName(info.designer);
 }
 function renderAtlasGallery() {
   const exp = EXPERIMENT[state.atlasExp];
@@ -131,7 +137,7 @@ function renderAtlasMap() {
     if (!atlasEmphasis(d)) return "var(--cp-border)";
     if (d.significance === "better") return "var(--cp-success)";
     if (d.significance === "worse") return "var(--cp-danger)";
-    if (state.atlasExp.startsWith("copilot")) return "var(--cp-accent)";
+    if (isHosted(state.atlasExp)) return "var(--cp-accent)";
     return d.test == null ? "var(--cp-surface)" : "var(--cp-border-strong)";
   };
   const order = [...plotted].sort((a, b) => atlasEmphasis(a) - atlasEmphasis(b) || a.selected - b.selected);
@@ -144,7 +150,7 @@ function renderAtlasMap() {
   interactive(points, d => `${d.name}\n${d.seed ? "Hand-designed seed" : `${designerName(d.designer)} · generation ${d.generation}`}${d.selected ? " · selected" : ""}\nvalidation ${pct(d.validation)} · test ${pct(d.test)}${d.calls != null ? ` · ${d.calls} calls/q` : ""}`,
     d => { state.atlasDesign = d.id; renderAtlasGallery(); renderAtlasMap(); renderAtlasList(); renderAtlasDetail(); });
   const legend = clear($("#atlas-map-legend"));
-  const items = state.atlasExp.startsWith("copilot")
+  const items = isHosted(state.atlasExp)
     ? [["dot", "Generated design"], ["dot hollow", "Seed"], ["dot ring", "Selected on validation"]]
     : [["dot good", "Better than strongest seed"], ["dot neutral", "No clear difference"], ["dot bad", "Worse"], ["dot hollow", "Seed / untested"], ["dot ring", "Selected on validation"]];
   items.forEach(([cls, label]) => { const s = el("span"); s.append(el("i", null, cls), document.createTextNode(label)); legend.append(s); });
